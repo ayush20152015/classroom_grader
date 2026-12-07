@@ -41,6 +41,23 @@ OAuth client of type *Web application* with redirect URI
 Before the first live browser run, check the selectors in
 `app/publisher/browser_selectors.py` against the real Grades page (instructions in the file).
 
+## Deploy to Google Cloud Run
+
+```bash
+brew install --cask google-cloud-sdk
+gcloud auth login
+PROJECT_ID=your-project ./deploy/cloudrun.sh          # bring your own Postgres URL
+PROJECT_ID=your-project USE_CLOUD_SQL=1 ./deploy/cloudrun.sh   # or create Cloud SQL (~$10/month)
+```
+
+The script enables the APIs, creates a Cloud Storage bucket (mounted at `/data`
+for uploads and OCR crops), stores secrets in Secret Manager (you type them at the
+prompts), builds with Cloud Build and deploys. It prints the URL; add
+`<URL>/auth/callback` as an authorized redirect URI on your OAuth client.
+
+The browser publisher (Playwright) is not in the server image: run it on your own
+computer against the same database. API publishing works from Cloud Run.
+
 ## Tests
 
 ```bash

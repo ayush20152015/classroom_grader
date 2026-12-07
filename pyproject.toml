@@ -9,6 +9,7 @@ dependencies = [
     "pydantic-settings",
     "python-multipart",
     "itsdangerous",
+    "psycopg[binary]",
     "cryptography",
     "anthropic",
     "google-auth",
@@ -17,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ocr = ["paddleocr", "paddlepaddle", "pdf2image", "opencv-python"]
+ocr = ["paddleocr==2.8.1", "paddlepaddle==2.6.2", "numpy<2", "pdf2image", "opencv-python-headless<4.11"]
 browser = ["playwright"]
 dev = ["pytest", "httpx"]
 

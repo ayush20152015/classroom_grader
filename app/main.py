@@ -19,7 +19,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Classroom Grader", lifespan=lifespan)
-app.add_middleware(SessionMiddleware, secret_key=get_settings().session_secret, https_only=False)
+app.add_middleware(SessionMiddleware, secret_key=get_settings().session_secret, https_only=get_settings().secure_cookies)
 
 app.include_router(auth_router)         # Service III
 app.include_router(submissions_router)  # Service I

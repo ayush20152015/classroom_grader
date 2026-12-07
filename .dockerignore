@@ -1,0 +1,10 @@
+.venv
+.git
+.env
+*.db
+storage
+classroom_profile
+publish_output
+.pytest_cache
+__pycache__
+tests
