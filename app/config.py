@@ -9,7 +9,8 @@ class Settings(BaseSettings):
 
     google_client_id: str = ""
     google_client_secret: str = ""
-    google_redirect_uri: str = "http://localhost:8000/auth/callback"
+    # empty = derive from the address the app is opened at
+    google_redirect_uri: str = ""
 
     session_secret: str = "change-me"
     # comma-separated Google accounts allowed to sign in; empty = anyone (local dev only)
@@ -22,7 +23,6 @@ class Settings(BaseSettings):
     default_course_id: str = "871022945550"
 
     claude_model: str = "claude-opus-5-5"
-    ocr_min_confidence: float = 0.80
     # a total within this many marks of a grade boundary is flagged for review
     boundary_margin: float = 0.5
     grade_boundaries: list[float] = []

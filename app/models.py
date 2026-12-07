@@ -40,9 +40,9 @@ class Submission(Base):
     student_id: Mapped[str] = mapped_column(String)
     student_name: Mapped[str] = mapped_column(String, default="")
     status: Mapped[str] = mapped_column(String)  # turned_in | no_response | late
-    text: Mapped[str] = mapped_column(Text, default="")
-    diagram_paths: Mapped[list] = mapped_column(JSON, default=list)
-    ocr_confidence: Mapped[float] = mapped_column(Float, default=1.0)
+    text: Mapped[str] = mapped_column(Text, default="")  # typed answer, if any
+    file_paths: Mapped[list] = mapped_column(JSON, default=list)  # pages/PDFs Claude reads
+    skipped_files: Mapped[list] = mapped_column(JSON, default=list)  # attachments it can't read
 
 
 class Grade(Base):

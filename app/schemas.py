@@ -16,13 +16,13 @@ class RubricItem(BaseModel):
 
 class StudentResponse(BaseModel):
     text: str = ""
-    diagram_paths: list[str] = []
+    file_paths: list[str] = []
 
     @property
     def kind(self) -> Literal["text", "image", "text+image", "empty"]:
-        if self.text.strip() and self.diagram_paths:
+        if self.text.strip() and self.file_paths:
             return "text+image"
-        if self.diagram_paths:
+        if self.file_paths:
             return "image"
         if self.text.strip():
             return "text"

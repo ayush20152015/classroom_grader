@@ -1,5 +1,6 @@
 import json
 import uuid
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import TypeAdapter, ValidationError
@@ -11,6 +12,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.models import AnswerKey
 from app.schemas import RubricItem
+from app.submissions.files import prepare_image
 
 router = APIRouter(tags=["answer-key"])
 _rubric_adapter = TypeAdapter(list[RubricItem])
@@ -25,7 +27,7 @@ async def upload_answer_key(
     min_marks: float = Form(0),
     question: str = Form(""),
     reference_answer: str = Form(""),
-    diagrams: list[UploadFile] = File(default=[]),
+    diagrams: list[UploadFile] = File(default=[], description="Reference diagrams / answer pages (images or PDF)"),
     db: Session = Depends(get_db),
     _user=Depends(current_user),
 ):
@@ -44,10 +46,16 @@ async def upload_answer_key(
     out.mkdir(parents=True, exist_ok=True)
     paths = []
     for f in diagrams:
-        if not (f.content_type or "").startswith("image/"):
-            raise HTTPException(422, {"errors": [f"{f.filename} is not an image"]})
-        p = out / f"{uuid.uuid4().hex}_{f.filename}"
+        ctype = f.content_type or ""
+        if not (ctype.startswith("image/") or ctype == "application/pdf"):
+            raise HTTPException(422, {"errors": [f"{f.filename} is not an image or PDF"]})
+        p = out / f"{uuid.uuid4().hex}_{Path(f.filename or 'file').name}"
         p.write_bytes(await f.read())
+        if ctype.startswith("image/"):
+            try:
+                p = prepare_image(p, out)
+            except OSError:
+                raise HTTPException(422, {"errors": [f"{f.filename} could not be opened as an image"]})
         paths.append(str(p))
 
     key = AnswerKey(

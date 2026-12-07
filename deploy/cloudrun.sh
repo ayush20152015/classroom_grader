@@ -85,7 +85,7 @@ echo "==> Building and deploying (Cloud Build, takes ~10 min the first time)"
 # no-cpu-throttling: background publish jobs keep running after the request returns.
 gcloud run deploy "$SERVICE" --source . --region "$REGION" \
   --service-account "$SA" --allow-unauthenticated \
-  --memory 4Gi --cpu 2 --timeout 3600 --concurrency 20 \
+  --memory 1Gi --cpu 1 --timeout 3600 --concurrency 20 \
   --min-instances 0 --max-instances 1 --no-cpu-throttling \
   --add-volume "name=files,type=cloud-storage,bucket=$BUCKET" \
   --add-volume-mount "volume=files,mount-path=/data" \

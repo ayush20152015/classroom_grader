@@ -1,0 +1,26 @@
+# Render Blueprint: free web service built from the Dockerfile.
+# Render → New → Blueprint → pick this repo. Values marked sync:false are
+# asked for once in the Render dashboard (never stored in the repo).
+services:
+  - type: web
+    name: classroom-grader
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: DATABASE_URL          # Neon connection string, pasted as-is
+        sync: false
+      - key: ALLOWED_EMAILS        # your Google account(s), comma-separated
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: TOKEN_ENCRYPTION_KEY  # run: python scripts/gen_secrets.py
+        sync: false

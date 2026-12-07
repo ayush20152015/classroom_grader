@@ -19,7 +19,7 @@ SCOPES = [
 ]
 
 
-def make_flow(state: str | None = None) -> Flow:
+def make_flow(redirect_uri: str, state: str | None = None) -> Flow:
     s = get_settings()
     config = {
         "web": {
@@ -27,11 +27,11 @@ def make_flow(state: str | None = None) -> Flow:
             "client_secret": s.google_client_secret,
             "auth_uri": "https://accounts.google.com/o/oauth2/auth",
             "token_uri": "https://oauth2.googleapis.com/token",
-            "redirect_uris": [s.google_redirect_uri],
+            "redirect_uris": [redirect_uri],
         }
     }
     flow = Flow.from_client_config(config, scopes=SCOPES, state=state)
-    flow.redirect_uri = s.google_redirect_uri
+    flow.redirect_uri = redirect_uri
     return flow
 
 

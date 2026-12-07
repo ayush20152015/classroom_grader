@@ -1,9 +1,6 @@
 """Service IV: rubric-bound grading with Claude, enforced in code."""
 
-import base64
-import mimetypes
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import anthropic
 
@@ -11,6 +8,7 @@ from app.config import get_settings
 from app.grading.normalize import normalized_score
 from app.grading.prompts import GRADING_PROMPT, render_rubric
 from app.schemas import CriterionResult, ScoreResult
+from app.submissions.files import content_block
 
 
 class GradingError(Exception):
@@ -27,24 +25,22 @@ class GradeOutcome:
     review_reasons: list[str] = field(default_factory=list)
 
 
-def _image_block(path: str) -> dict:
-    media = mimetypes.guess_type(path)[0] or "image/png"
-    data = base64.standard_b64encode(Path(path).read_bytes()).decode()
-    return {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}
-
-
 def build_content(key, sub) -> list[dict]:
     # Stable part first (same for every student) and cached.
     content: list[dict] = [
         {"type": "text", "text": render_rubric(key.question, key.reference_answer, key.rubric, key.total_marks)}
     ]
     for i, p in enumerate(key.diagram_paths, 1):
-        content += [{"type": "text", "text": f"[reference diagram {i}]"}, _image_block(p)]
+        content += [{"type": "text", "text": f"[reference file {i}]"}, content_block(p)]
     content[-1]["cache_control"] = {"type": "ephemeral"}
 
-    content.append({"type": "text", "text": f"STUDENT ANSWER (OCR text):\n{sub.text or '(no text)'}"})
-    for i, p in enumerate(sub.diagram_paths, 1):
-        content += [{"type": "text", "text": f"[student diagram {i}]"}, _image_block(p)]
+    content.append({"type": "text", "text": "STUDENT SUBMISSION"})
+    if sub.text.strip():
+        content.append({"type": "text", "text": f"Typed answer:\n{sub.text}"})
+    for i, p in enumerate(sub.file_paths, 1):
+        content += [{"type": "text", "text": f"[student file {i}]"}, content_block(p)]
+    if sub.skipped_files:
+        content.append({"type": "text", "text": "Attachments that could not be included: " + ", ".join(sub.skipped_files)})
     return content
 
 
@@ -82,8 +78,8 @@ def review_reasons(criteria, sub, total: float) -> list[str]:
         reasons.append("vague rubric item interpreted")
     if any(c.needs_review for c in criteria):
         reasons.append("model flagged a criterion")
-    if sub.ocr_confidence < s.ocr_min_confidence:
-        reasons.append(f"low OCR confidence ({sub.ocr_confidence:.2f})")
+    if getattr(sub, "skipped_files", None):
+        reasons.append(f"attachments not graded: {', '.join(sub.skipped_files)}")
     if any(abs(total - b) <= s.boundary_margin for b in s.grade_boundaries):
         reasons.append("total is near a grade boundary")
     return reasons
@@ -120,7 +116,10 @@ def grade(key, sub, client: anthropic.Anthropic | None = None) -> GradeOutcome:
         return _outcome(key, crit, [])
 
     client = client or anthropic.Anthropic()
-    content = build_content(key, sub)
+    try:
+        content = build_content(key, sub)
+    except FileNotFoundError as e:
+        raise GradingError(str(e))
 
     criteria, problems = enforce_rubric(_call_claude(client, content), key.rubric)
     if any("skipped" in p or "invented" in p or "duplicate" in p for p in problems):

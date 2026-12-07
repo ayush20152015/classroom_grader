@@ -33,6 +33,21 @@ def _client():
 client = _client()
 
 
+def _png() -> bytes:
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (50, 50), "white").save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_answer_key_rejects_non_image():
+    r = client.post("/courses/c1/assignments/w9/answer-key",
+                    data={"rubric": json.dumps(RUBRIC), "total_marks": "5"},
+                    files=[("diagrams", ("x.png", b"not really a png", "image/png"))])
+    assert r.status_code == 422
+
+
 def test_health():
     assert client.get("/health").json() == {"ok": True}
 
@@ -56,7 +71,7 @@ def test_answer_key_accepts_and_warns():
     rubric = RUBRIC + [{"id": "x", "criterion": "Explains well", "marks": 1}]
     r = client.post("/courses/c1/assignments/w1/answer-key",
                     data={"rubric": json.dumps(rubric), "total_marks": "6"},
-                    files=[("diagrams", ("ref.png", b"\x89PNG fake", "image/png"))])
+                    files=[("diagrams", ("ref.png", _png(), "image/png"))])
     assert r.status_code == 201, r.text
     assert len(r.json()["warnings"]) == 1
 

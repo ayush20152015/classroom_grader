@@ -12,9 +12,15 @@ from app.models import User
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def redirect_uri(request: Request) -> str:
+    """GOOGLE_REDIRECT_URI if set, else the callback on whatever address the app
+    was opened at (localhost, or a Cloudflare tunnel URL that changes per run)."""
+    return get_settings().google_redirect_uri or str(request.url_for("callback"))
+
+
 @router.get("/login")
 def login(request: Request):
-    flow = make_flow()
+    flow = make_flow(redirect_uri(request))
     url, state = flow.authorization_url(
         access_type="offline", prompt="consent", include_granted_scopes="true"
     )
@@ -31,7 +37,7 @@ def callback(request: Request, db: Session = Depends(get_db)):
     if "error" in request.query_params:
         raise HTTPException(401, f"Google sign-in failed: {request.query_params['error']}")
 
-    flow = make_flow(state)
+    flow = make_flow(redirect_uri(request), state)
     flow.code_verifier = request.session.pop("code_verifier", None)
     flow.fetch_token(authorization_response=str(request.url))
     creds = flow.credentials

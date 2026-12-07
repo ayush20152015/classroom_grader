@@ -99,7 +99,7 @@ KEY = SimpleNamespace(question="Q", reference_answer="A", rubric=RUBRIC, diagram
 
 
 def sub(**kw):
-    base = dict(status="turned_in", text="F = ma", diagram_paths=[], ocr_confidence=0.95)
+    base = dict(status="turned_in", text="F = ma", file_paths=[], skipped_files=[])
     return SimpleNamespace(**{**base, **kw})
 
 
@@ -115,10 +115,10 @@ def test_grade_interpreted_is_flagged():
     assert o.needs_review and "vague rubric item interpreted" in o.review_reasons
 
 
-def test_grade_low_ocr_is_flagged():
+def test_grade_skipped_attachment_is_flagged():
     fake = FakeClaude(ScoreResult(criteria=[crit("def", 2), crit("fbd", 3)]))
-    o = grade(KEY, sub(ocr_confidence=0.4), client=fake)
-    assert any("OCR" in r for r in o.review_reasons)
+    o = grade(KEY, sub(skipped_files=["notes.docx"]), client=fake)
+    assert any("notes.docx" in r for r in o.review_reasons)
 
 
 def test_grade_retries_when_criterion_missing():
@@ -157,8 +157,8 @@ def test_gradebook_url_matches_users_link():
 
 def test_student_response_kind():
     assert StudentResponse(text="a").kind == "text"
-    assert StudentResponse(diagram_paths=["x"]).kind == "image"
-    assert StudentResponse(text="a", diagram_paths=["x"]).kind == "text+image"
+    assert StudentResponse(file_paths=["x"]).kind == "image"
+    assert StudentResponse(text="a", file_paths=["x"]).kind == "text+image"
 
 
 def test_db_url_normalization():
@@ -176,3 +176,44 @@ def test_email_allow_list(monkeypatch):
     assert not router.email_allowed("evil@z.com")
     monkeypatch.setattr(router, "get_settings", lambda: SimpleNamespace(allowed_emails=""))
     assert router.email_allowed("anyone@z.com")
+
+
+# ---------- direct page reading (no OCR) ----------
+def _photo(path, size=(3000, 2000), mode="RGB"):
+    from PIL import Image
+    Image.new(mode, size, "white").save(path)
+    return path
+
+
+def test_prepare_shrinks_photos_and_skips_unknown(tmp_path):
+    from PIL import Image
+    from app.submissions.files import MAX_SIDE, prepare
+    big = _photo(tmp_path / "page1.jpg")
+    pdf = tmp_path / "answer.pdf"
+    pdf.write_bytes(b"%PDF-1.4 minimal")
+    doc = tmp_path / "notes.docx"
+    doc.write_bytes(b"PK")
+    ready, skipped = prepare([big, pdf, doc], tmp_path / "out")
+    assert skipped == ["notes.docx"]
+    assert ready[1] == str(pdf)
+    with Image.open(ready[0]) as im:
+        assert max(im.size) == MAX_SIDE
+
+
+def test_grader_sends_pages_to_claude(tmp_path):
+    from app.grading.grader import build_content
+    page = _photo(tmp_path / "p.png", (100, 100))
+    pdf = tmp_path / "a.pdf"
+    pdf.write_bytes(b"%PDF-1.4 minimal")
+    blocks = build_content(KEY, sub(text="", file_paths=[str(page), str(pdf)]))
+    kinds = [b["type"] for b in blocks]
+    assert kinds.count("image") == 1 and kinds.count("document") == 1
+    assert blocks[0].get("cache_control") == {"type": "ephemeral"}  # rubric cached
+    doc = next(b for b in blocks if b["type"] == "document")
+    assert doc["source"]["media_type"] == "application/pdf"
+
+
+def test_missing_page_gives_clear_error():
+    from app.grading.grader import GradingError
+    with pytest.raises(GradingError, match="Sync the submissions again"):
+        grade(KEY, sub(file_paths=["/nonexistent/p.png"]), client=FakeClaude())

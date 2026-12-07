@@ -1,18 +1,13 @@
-# Server image (Hugging Face Spaces, also works on Cloud Run): API + OCR.
-# The Playwright publisher is not included: browser publishing runs on the
-# teacher's own computer (see README).
-FROM python:3.11-slim
+# Small server image (Render, Hugging Face Spaces, Cloud Run). No OCR libraries:
+# Claude reads the submission pages directly. The Playwright publisher is not
+# included: browser publishing runs on the teacher's own computer (see README).
+FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
-# poppler: PDF → images; libgomp/libgl/libglib: OpenCV + Paddle runtime libs
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        poppler-utils libgomp1 libgl1 libglib2.0-0 \
-    && rm -rf /var/lib/apt/lists/*
-
-# Spaces run containers as uid 1000
+# uid 1000 is what Hugging Face Spaces expects; harmless elsewhere
 RUN useradd --create-home --uid 1000 appuser
 USER appuser
 ENV HOME=/home/appuser \
@@ -25,13 +20,10 @@ ENV HOME=/home/appuser \
 WORKDIR /home/appuser/app
 COPY --chown=appuser pyproject.toml ./
 COPY --chown=appuser app ./app
-RUN pip install --user ".[ocr]"
-
-# Download the OCR models at build time (as appuser, so they land in its home)
-RUN python -c "from paddleocr import PPStructure; PPStructure(show_log=False, lang='en')"
+RUN pip install --user .
 
 EXPOSE 7860
-# Proxy headers make request URLs https:// behind the platform's proxy,
-# which the OAuth callback needs.
+# $PORT is set by the platform (Render: 10000, Cloud Run: 8080, Spaces: 7860).
+# Proxy headers make request URLs https:// behind the platform's proxy (OAuth needs it).
 CMD exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} \
     --proxy-headers --forwarded-allow-ips='*'

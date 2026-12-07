@@ -5,7 +5,7 @@ from app.auth.router import current_user, google_credentials
 from app.config import get_settings
 from app.db import get_db
 from app.models import Submission
-from app.submissions import ocr
+from app.submissions import files as subfiles
 from app.submissions.classroom import ClassroomClient, drive_file_ids, map_status
 
 router = APIRouter(tags=["submissions"])
@@ -34,7 +34,7 @@ def list_assignments(course_id: str, creds=Depends(google_credentials)):
 def sync_submissions(
     course_id: str, coursework_id: str, creds=Depends(google_credentials), db: Session = Depends(get_db)
 ):
-    """Fetch submissions + attachments from Classroom and OCR them."""
+    """Fetch submissions + attachments from Classroom and prepare them for grading."""
     client = ClassroomClient(creds)
     names = client.students(course_id)
     base = get_settings().storage_dir / "submissions" / coursework_id
@@ -42,18 +42,17 @@ def sync_submissions(
 
     for s in client.submissions(course_id, coursework_id):
         status = map_status(s)
-        text, diagrams, conf = "", [], 1.0
+        text = s.get("shortAnswerSubmission", {}).get("answer", "")
+        ready, skipped = [], []
         if status != "no_response":
             sub_dir = base / s["id"]
-            files = [client.download(fid, sub_dir / "raw") for fid in drive_file_ids(s)]
-            if files:
-                r = ocr.extract(files, sub_dir / "diagrams")
-                text, diagrams, conf = r.text, r.diagram_paths, r.confidence
+            downloaded = [client.download(fid, sub_dir / "raw") for fid in drive_file_ids(s)]
+            ready, skipped = subfiles.prepare(downloaded, sub_dir / "pages")
 
         row = db.get(Submission, s["id"]) or Submission(id=s["id"])
         row.course_id, row.coursework_id = course_id, coursework_id
         row.student_id, row.student_name = s["userId"], names.get(s["userId"], s["userId"])
-        row.status, row.text, row.diagram_paths, row.ocr_confidence = status, text, diagrams, conf
+        row.status, row.text, row.file_paths, row.skipped_files = status, text, ready, skipped
         db.add(row)
         synced.append(row.id)
 
@@ -72,8 +71,8 @@ def get_submissions(
             "name": r.student_name,
             "status": r.status,
             "text": r.text,
-            "images": r.diagram_paths,
-            "ocr_confidence": r.ocr_confidence,
+            "files": r.file_paths,
+            "skipped_files": r.skipped_files,
         }
         for r in rows
     ]
