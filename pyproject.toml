@@ -1,0 +1,25 @@
+[project]
+name = "classroom-grader"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "sqlalchemy",
+    "pydantic-settings",
+    "python-multipart",
+    "itsdangerous",
+    "cryptography",
+    "anthropic",
+    "google-auth",
+    "google-auth-oauthlib",
+    "google-api-python-client",
+]
+
+[project.optional-dependencies]
+ocr = ["paddleocr", "paddlepaddle", "pdf2image", "opencv-python"]
+browser = ["playwright"]
+dev = ["pytest", "httpx"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

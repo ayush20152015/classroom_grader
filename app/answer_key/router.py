@@ -1,0 +1,75 @@
+import json
+import uuid
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import TypeAdapter, ValidationError
+from sqlalchemy.orm import Session
+
+from app.answer_key.validator import validate
+from app.auth.router import current_user
+from app.config import get_settings
+from app.db import get_db
+from app.models import AnswerKey
+from app.schemas import RubricItem
+
+router = APIRouter(tags=["answer-key"])
+_rubric_adapter = TypeAdapter(list[RubricItem])
+
+
+@router.post("/courses/{course_id}/assignments/{coursework_id}/answer-key", status_code=201)
+async def upload_answer_key(
+    course_id: str,
+    coursework_id: str,
+    rubric: str = Form(..., description='JSON list: [{"id","criterion","marks","breakdown?","is_diagram?"}]'),
+    total_marks: float = Form(...),
+    min_marks: float = Form(0),
+    question: str = Form(""),
+    reference_answer: str = Form(""),
+    diagrams: list[UploadFile] = File(default=[]),
+    db: Session = Depends(get_db),
+    _user=Depends(current_user),
+):
+    try:
+        items = _rubric_adapter.validate_python(json.loads(rubric))
+    except (json.JSONDecodeError, ValidationError) as e:
+        raise HTTPException(422, {"errors": [f"Invalid rubric JSON: {e}"]})
+
+    errors, warnings = validate(items, total_marks)
+    if min_marks >= total_marks:
+        errors.append("min_marks must be below total_marks")
+    if errors:
+        raise HTTPException(422, {"errors": errors, "warnings": warnings})
+
+    out = get_settings().storage_dir / "answer_keys" / coursework_id
+    out.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for f in diagrams:
+        if not (f.content_type or "").startswith("image/"):
+            raise HTTPException(422, {"errors": [f"{f.filename} is not an image"]})
+        p = out / f"{uuid.uuid4().hex}_{f.filename}"
+        p.write_bytes(await f.read())
+        paths.append(str(p))
+
+    key = AnswerKey(
+        course_id=course_id,
+        coursework_id=coursework_id,
+        question=question,
+        reference_answer=reference_answer,
+        total_marks=total_marks,
+        min_marks=min_marks,
+        rubric=[i.model_dump() for i in items],
+        diagram_paths=paths,
+        warnings=warnings,
+    )
+    db.add(key)
+    db.commit()
+    return {"key_id": key.id, "warnings": warnings}
+
+
+def latest_key(db: Session, coursework_id: str) -> AnswerKey | None:
+    return (
+        db.query(AnswerKey)
+        .filter_by(coursework_id=coursework_id)
+        .order_by(AnswerKey.id.desc())
+        .first()
+    )

@@ -1,0 +1,161 @@
+from types import SimpleNamespace
+
+import pytest
+
+from app.answer_key.validator import validate
+from app.grading.grader import enforce_rubric, grade
+from app.grading.normalize import normalized_score
+from app.publisher.browser_selectors import gradebook_url
+from app.publisher.jobs import choose_method
+from app.schemas import CriterionResult, RubricItem, ScoreResult, StudentResponse
+from app.submissions.classroom import drive_file_ids, map_status
+
+RUBRIC = [
+    {"id": "def", "criterion": "Defines Newton's second law with formula", "marks": 2},
+    {"id": "fbd", "criterion": "Labelled free-body diagram of the block", "marks": 3,
+     "breakdown": {"forces": 2, "labels": 1}, "is_diagram": True},
+]
+
+
+def crit(cid, awarded, source="rubric", review=False):
+    return CriterionResult(criterion_id=cid, awarded=awarded, source=source, match="partial",
+                           evidence="x", reason="y", needs_review=review)
+
+
+# ---------- normalisation ----------
+@pytest.mark.parametrize("score,expected", [(0, 0.0), (10, 1.0), (5, 0.5), (12, 1.0), (-3, 0.0)])
+def test_normalized(score, expected):
+    assert normalized_score(score, 0, 10) == expected
+
+
+def test_normalized_shifted_min():
+    assert normalized_score(6, 2, 10) == 0.5
+
+
+def test_normalized_rejects_bad_range():
+    with pytest.raises(ValueError):
+        normalized_score(5, 10, 10)
+
+
+# ---------- rubric validator ----------
+def test_validator_ok():
+    errors, warnings = validate([RubricItem(**r) for r in RUBRIC], 5)
+    assert errors == [] and warnings == []
+
+
+def test_validator_marks_dont_add_up():
+    errors, _ = validate([RubricItem(**r) for r in RUBRIC], 10)
+    assert errors == ["Marks sum to 5, total is 10"]
+
+
+def test_validator_bad_breakdown():
+    items = [RubricItem(id="a", criterion="Draws the full circuit diagram", marks=3, breakdown={"x": 1})]
+    errors, _ = validate(items, 3)
+    assert "breakdown sums to 1" in errors[0]
+
+
+def test_validator_warns_on_vague():
+    items = [RubricItem(id="a", criterion="Explains well", marks=5)]
+    errors, warnings = validate(items, 5)
+    assert errors == [] and len(warnings) == 1
+
+
+def test_validator_duplicate_ids():
+    items = [RubricItem(id="a", criterion="First thing to check here", marks=1),
+             RubricItem(id="a", criterion="Second thing to check here", marks=1)]
+    errors, _ = validate(items, 2)
+    assert "unique" in errors[0]
+
+
+# ---------- rubric enforcement ----------
+def test_enforce_clamps_over_award():
+    fixed, problems = enforce_rubric(ScoreResult(criteria=[crit("def", 5), crit("fbd", 1)]), RUBRIC)
+    assert fixed[0].awarded == 2 and fixed[0].needs_review
+    assert any("clamped" in p for p in problems)
+
+
+def test_enforce_detects_missing_and_invented():
+    _, problems = enforce_rubric(ScoreResult(criteria=[crit("def", 1), crit("bonus", 1)]), RUBRIC)
+    assert any("skipped" in p for p in problems)
+    assert any("invented" in p for p in problems)
+
+
+# ---------- grade() with a fake Claude ----------
+class FakeClaude:
+    def __init__(self, *results):
+        self.results = list(results)
+        self.calls = 0
+        self.beta = SimpleNamespace(messages=SimpleNamespace(parse=self._parse))
+
+    def _parse(self, **kw):
+        assert kw["model"] == "claude-opus-5-5"
+        assert kw["output_format"] is ScoreResult
+        self.calls += 1
+        return SimpleNamespace(stop_reason="end_turn", parsed_output=self.results.pop(0))
+
+
+KEY = SimpleNamespace(question="Q", reference_answer="A", rubric=RUBRIC, diagram_paths=[],
+                      total_marks=5, min_marks=0)
+
+
+def sub(**kw):
+    base = dict(status="turned_in", text="F = ma", diagram_paths=[], ocr_confidence=0.95)
+    return SimpleNamespace(**{**base, **kw})
+
+
+def test_grade_clean():
+    fake = FakeClaude(ScoreResult(criteria=[crit("def", 2), crit("fbd", 2)]))
+    o = grade(KEY, sub(), client=fake)
+    assert (o.score, o.normalized, o.needs_review) == (4, 0.8, False)
+
+
+def test_grade_interpreted_is_flagged():
+    fake = FakeClaude(ScoreResult(criteria=[crit("def", 2), crit("fbd", 1, source="interpreted", review=True)]))
+    o = grade(KEY, sub(), client=fake)
+    assert o.needs_review and "vague rubric item interpreted" in o.review_reasons
+
+
+def test_grade_low_ocr_is_flagged():
+    fake = FakeClaude(ScoreResult(criteria=[crit("def", 2), crit("fbd", 3)]))
+    o = grade(KEY, sub(ocr_confidence=0.4), client=fake)
+    assert any("OCR" in r for r in o.review_reasons)
+
+
+def test_grade_retries_when_criterion_missing():
+    fake = FakeClaude(ScoreResult(criteria=[crit("def", 2)]),
+                      ScoreResult(criteria=[crit("def", 2), crit("fbd", 3)]))
+    o = grade(KEY, sub(), client=fake)
+    assert fake.calls == 2 and o.score == 5 and not o.needs_review
+
+
+def test_grade_no_response_skips_claude():
+    o = grade(KEY, sub(status="no_response"), client=None)
+    assert o.score == 0 and not o.needs_review
+
+
+# ---------- Classroom mapping / Service V ----------
+def test_map_status():
+    assert map_status({"state": "TURNED_IN"}) == "turned_in"
+    assert map_status({"state": "TURNED_IN", "late": True}) == "late"
+    assert map_status({"state": "CREATED"}) == "no_response"
+
+
+def test_drive_file_ids():
+    s = {"assignmentSubmission": {"attachments": [{"driveFile": {"id": "f1"}}, {"link": {}}]}}
+    assert drive_file_ids(s) == ["f1"]
+
+
+def test_choose_method():
+    assert choose_method({"associatedWithDeveloper": True}) == "api"
+    assert choose_method({}) == "browser"
+
+
+def test_gradebook_url_matches_users_link():
+    assert gradebook_url("871022945550") == \
+        "https://classroom.google.com/u/0/c/ODcxMDIyOTQ1NTUw/gb/sort-name/default"
+
+
+def test_student_response_kind():
+    assert StudentResponse(text="a").kind == "text"
+    assert StudentResponse(diagram_paths=["x"]).kind == "image"
+    assert StudentResponse(text="a", diagram_paths=["x"]).kind == "text+image"
