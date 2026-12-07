@@ -1,18 +1,14 @@
-"""Service IV: rubric-bound grading with Claude, enforced in code."""
+"""Service IV: rubric-bound grading with an LLM (Gemini or Claude), enforced in code."""
 
 from dataclasses import dataclass, field
 
-import anthropic
-
 from app.config import get_settings
 from app.grading.normalize import normalized_score
-from app.grading.prompts import GRADING_PROMPT, render_rubric
+from app.grading.prompts import render_rubric
+from app.grading.providers import GradingError, Part, Provider, get_provider
 from app.schemas import CriterionResult, ScoreResult
-from app.submissions.files import content_block
 
-
-class GradingError(Exception):
-    pass
+__all__ = ["GradingError", "GradeOutcome", "build_parts", "enforce_rubric", "grade"]
 
 
 @dataclass
@@ -25,23 +21,21 @@ class GradeOutcome:
     review_reasons: list[str] = field(default_factory=list)
 
 
-def build_content(key, sub) -> list[dict]:
-    # Stable part first (same for every student) and cached.
-    content: list[dict] = [
-        {"type": "text", "text": render_rubric(key.question, key.reference_answer, key.rubric, key.total_marks)}
-    ]
+def build_parts(key, sub) -> tuple[list[Part], list[Part]]:
+    """(shared, student): shared = rubric + reference files, identical for every
+    student (Claude caches it); student = this submission."""
+    shared: list[Part] = [{"text": render_rubric(key.question, key.reference_answer, key.rubric, key.total_marks)}]
     for i, p in enumerate(key.diagram_paths, 1):
-        content += [{"type": "text", "text": f"[reference file {i}]"}, content_block(p)]
-    content[-1]["cache_control"] = {"type": "ephemeral"}
+        shared += [{"text": f"[reference file {i}]"}, {"file": p}]
 
-    content.append({"type": "text", "text": "STUDENT SUBMISSION"})
+    student: list[Part] = [{"text": "STUDENT SUBMISSION"}]
     if sub.text.strip():
-        content.append({"type": "text", "text": f"Typed answer:\n{sub.text}"})
+        student.append({"text": f"Typed answer:\n{sub.text}"})
     for i, p in enumerate(sub.file_paths, 1):
-        content += [{"type": "text", "text": f"[student file {i}]"}, content_block(p)]
+        student += [{"text": f"[student file {i}]"}, {"file": p}]
     if sub.skipped_files:
-        content.append({"type": "text", "text": "Attachments that could not be included: " + ", ".join(sub.skipped_files)})
-    return content
+        student.append({"text": "Attachments that could not be included: " + ", ".join(sub.skipped_files)})
+    return shared, student
 
 
 def enforce_rubric(result: ScoreResult, rubric: list[dict]) -> tuple[list[CriterionResult], list[str]]:
@@ -85,26 +79,14 @@ def review_reasons(criteria, sub, total: float) -> list[str]:
     return reasons
 
 
-def _call_claude(client: anthropic.Anthropic, content: list[dict]):
-    resp = client.beta.messages.parse(
-        model=get_settings().claude_model,
-        max_tokens=16000,
-        system=GRADING_PROMPT,
-        thinking={"type": "adaptive"},
-        output_config={"effort": "high"},
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        messages=[{"role": "user", "content": content}],
-        output_format=ScoreResult,
-    )
-    if resp.stop_reason == "refusal":
-        raise GradingError("Claude declined to grade this submission")
-    if resp.stop_reason == "max_tokens" or resp.parsed_output is None:
-        raise GradingError("Claude's grading output was incomplete")
-    return resp.parsed_output
+def _ask(provider: Provider, shared, student) -> ScoreResult:
+    try:
+        return provider(shared, student)
+    except FileNotFoundError as e:
+        raise GradingError(str(e))
 
 
-def grade(key, sub, client: anthropic.Anthropic | None = None) -> GradeOutcome:
+def grade(key, sub, provider: Provider | None = None) -> GradeOutcome:
     if sub.status == "no_response":
         crit = [
             CriterionResult(
@@ -115,16 +97,13 @@ def grade(key, sub, client: anthropic.Anthropic | None = None) -> GradeOutcome:
         ]
         return _outcome(key, crit, [])
 
-    client = client or anthropic.Anthropic()
-    try:
-        content = build_content(key, sub)
-    except FileNotFoundError as e:
-        raise GradingError(str(e))
+    provider = provider or get_provider()
+    shared, student = build_parts(key, sub)
 
-    criteria, problems = enforce_rubric(_call_claude(client, content), key.rubric)
+    criteria, problems = enforce_rubric(_ask(provider, shared, student), key.rubric)
     if any("skipped" in p or "invented" in p or "duplicate" in p for p in problems):
         # one retry with the same input; if still wrong, keep what matches and flag it
-        criteria, problems = enforce_rubric(_call_claude(client, content), key.rubric)
+        criteria, problems = enforce_rubric(_ask(provider, shared, student), key.rubric)
 
     return _outcome(key, criteria, problems, sub)
 

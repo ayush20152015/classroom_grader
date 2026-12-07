@@ -63,16 +63,21 @@ def prepare(files: list[Path], dest_dir: Path) -> tuple[list[str], list[str]]:
     return ready, skipped
 
 
-def content_block(path: str) -> dict:
-    """A Claude message content block for one prepared file."""
+def read_file(path: str) -> tuple[bytes, str]:
+    """(bytes, media type) of a prepared file, with a clear error if it's gone."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(
             f"{p.name} is missing: files are temporary on free hosting. "
             "Sync the submissions again (or re-upload the answer key) and retry."
         )
-    data = base64.standard_b64encode(p.read_bytes()).decode()
-    if kind(p) == "pdf":
-        return {"type": "document", "source": {"type": "base64", "media_type": PDF_TYPE, "data": data}}
-    media = mimetypes.guess_type(str(p))[0] or "image/png"
-    return {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}
+    media = PDF_TYPE if kind(p) == "pdf" else (mimetypes.guess_type(str(p))[0] or "image/png")
+    return p.read_bytes(), media
+
+
+def content_block(path: str) -> dict:
+    """A Claude message content block for one prepared file."""
+    data, media = read_file(path)
+    b64 = base64.standard_b64encode(data).decode()
+    block_type = "document" if media == PDF_TYPE else "image"
+    return {"type": block_type, "source": {"type": "base64", "media_type": media, "data": b64}}

@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     storage_dir: Path = Path("./storage")
     default_course_id: str = "871022945550"
 
+    # gemini = free tier (Google may use free-tier content to improve its products)
+    # claude = paid, not used for training by default
+    llm_provider: str = "gemini"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
     claude_model: str = "claude-opus-5-5"
     # a total within this many marks of a grade boundary is flagged for review
     boundary_margin: float = 0.5

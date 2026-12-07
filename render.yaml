@@ -14,7 +14,11 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
-      - key: ANTHROPIC_API_KEY
+      - key: LLM_PROVIDER          # gemini (free) or claude (paid)
+        value: gemini
+      - key: GEMINI_API_KEY        # free: aistudio.google.com → Get API key
+        sync: false
+      - key: ANTHROPIC_API_KEY     # only if LLM_PROVIDER=claude; leave empty otherwise
         sync: false
       - key: DATABASE_URL          # Neon connection string, pasted as-is
         sync: false

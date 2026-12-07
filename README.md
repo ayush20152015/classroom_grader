@@ -10,16 +10,23 @@ pinned: false
 
 # Classroom Grader
 
-Grades Google Classroom submissions against a teacher's rubric with Claude.
-Claude reads the students' pages directly (typed, handwritten or photographed,
-including diagrams), so there is no separate OCR step.
+Grades Google Classroom submissions against a teacher's rubric with an LLM that
+reads the students' pages directly (typed, handwritten or photographed, including
+diagrams), so there is no separate OCR step.
+
+| `LLM_PROVIDER` | Cost | Data |
+|---|---|---|
+| `gemini` (default, `gemini-3.8-flash`) | Free tier: key from aistudio.google.com, no card | Google may use free-tier content to improve its products (and human reviewers may see it). Check your school's rules before grading real student work. |
+| `claude` (`claude-opus-5-5`) | A few cents per submission | API data isn't used for training by default |
+
+Both get the same prompt and output schema; the rubric checks run in code either way.
 
 | Service | Module | Job |
 |---|---|---|
 | I Student response | `app/submissions` | Fetch submissions + attachments from Classroom, prepare pages |
 | II Answer key | `app/answer_key` | Upload rubric + reference files, validate the rubric |
 | III Auth | `app/auth` | Google OAuth, encrypted token storage, email allow-list |
-| IV Grading | `app/grading` | Rubric-bound grading with Claude, review queue, normalisation |
+| IV Grading | `app/grading` | Rubric-bound LLM grading (Gemini or Claude), review queue, normalisation |
 | V Grade publisher | `app/publisher` | Draft grades to Classroom: API or Playwright, CSV backup |
 
 ## Google setup (free, no billing)
@@ -30,22 +37,23 @@ OAuth client of type *Web application*. Add an authorized redirect URI for every
 address you'll open the app at, e.g. `http://localhost:8000/auth/callback` and
 `https://classroom-grader.onrender.com/auth/callback`.
 
-## Deploy for free: Render + Neon
+## Deploy for free: Render + free Postgres (Supabase or Neon)
 
-1. **Database:** create a free project at neon.tech (region: Singapore) and copy its
-   connection string (`postgresql://…?sslmode=require`).
+1. **Database:** a free Postgres: Supabase (Connect → Connection string → **Session
+   pooler**, with your password filled in) or Neon. Paste the string as-is.
 2. **Secrets:** run `python scripts/gen_secrets.py` for `TOKEN_ENCRYPTION_KEY`.
 3. **Render:** sign up at render.com (no card), then **New → Blueprint** and pick
    this GitHub repo. `render.yaml` creates a free web service and asks for
-   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ANTHROPIC_API_KEY`,
-   `DATABASE_URL`, `ALLOWED_EMAILS` and `TOKEN_ENCRYPTION_KEY`.
+   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GEMINI_API_KEY`,
+   `ANTHROPIC_API_KEY` (leave empty unless using Claude), `DATABASE_URL`,
+   `ALLOWED_EMAILS` and `TOKEN_ENCRYPTION_KEY`.
 4. Add `https://<service>.onrender.com/auth/callback` to the OAuth client, then
    open `https://<service>.onrender.com/auth/login`.
 
 Free-tier notes: the service sleeps after ~15 min idle and takes up to a minute to
 wake. Downloaded submission files live in `/tmp` and disappear on restart; grades
-stay in Neon, so just sync again before grading if that happens. Claude usage is
-billed to your Anthropic account (a few cents per submission).
+stay in the database, so just sync again before grading if that happens. The Gemini
+free tier has rate limits; a "rate limit" error means wait a minute and retry.
 
 Each push to `main` redeploys automatically.
 

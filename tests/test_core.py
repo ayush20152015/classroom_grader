@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.answer_key.validator import validate
-from app.grading.grader import enforce_rubric, grade
+from app.grading.grader import build_parts, enforce_rubric, grade
 from app.grading.normalize import normalized_score
 from app.publisher.browser_selectors import gradebook_url
 from app.publisher.jobs import choose_method
@@ -81,17 +81,21 @@ def test_enforce_detects_missing_and_invented():
 
 
 # ---------- grade() with a fake Claude ----------
-class FakeClaude:
+class FakeLLM:
+    """Stands in for a provider: returns queued ScoreResults, counts calls."""
+    name = "fake"
+
     def __init__(self, *results):
         self.results = list(results)
         self.calls = 0
-        self.beta = SimpleNamespace(messages=SimpleNamespace(parse=self._parse))
 
-    def _parse(self, **kw):
-        assert kw["model"] == "claude-opus-5-5"
-        assert kw["output_format"] is ScoreResult
+    def __call__(self, shared, student):
+        from app.submissions.files import read_file
+        for p in shared + student:  # touch files like a real provider would
+            if "file" in p:
+                read_file(p["file"])
         self.calls += 1
-        return SimpleNamespace(stop_reason="end_turn", parsed_output=self.results.pop(0))
+        return self.results.pop(0)
 
 
 KEY = SimpleNamespace(question="Q", reference_answer="A", rubric=RUBRIC, diagram_paths=[],
@@ -104,32 +108,32 @@ def sub(**kw):
 
 
 def test_grade_clean():
-    fake = FakeClaude(ScoreResult(criteria=[crit("def", 2), crit("fbd", 2)]))
-    o = grade(KEY, sub(), client=fake)
+    fake = FakeLLM(ScoreResult(criteria=[crit("def", 2), crit("fbd", 2)]))
+    o = grade(KEY, sub(), provider=fake)
     assert (o.score, o.normalized, o.needs_review) == (4, 0.8, False)
 
 
 def test_grade_interpreted_is_flagged():
-    fake = FakeClaude(ScoreResult(criteria=[crit("def", 2), crit("fbd", 1, source="interpreted", review=True)]))
-    o = grade(KEY, sub(), client=fake)
+    fake = FakeLLM(ScoreResult(criteria=[crit("def", 2), crit("fbd", 1, source="interpreted", review=True)]))
+    o = grade(KEY, sub(), provider=fake)
     assert o.needs_review and "vague rubric item interpreted" in o.review_reasons
 
 
 def test_grade_skipped_attachment_is_flagged():
-    fake = FakeClaude(ScoreResult(criteria=[crit("def", 2), crit("fbd", 3)]))
-    o = grade(KEY, sub(skipped_files=["notes.docx"]), client=fake)
+    fake = FakeLLM(ScoreResult(criteria=[crit("def", 2), crit("fbd", 3)]))
+    o = grade(KEY, sub(skipped_files=["notes.docx"]), provider=fake)
     assert any("notes.docx" in r for r in o.review_reasons)
 
 
 def test_grade_retries_when_criterion_missing():
-    fake = FakeClaude(ScoreResult(criteria=[crit("def", 2)]),
+    fake = FakeLLM(ScoreResult(criteria=[crit("def", 2)]),
                       ScoreResult(criteria=[crit("def", 2), crit("fbd", 3)]))
-    o = grade(KEY, sub(), client=fake)
+    o = grade(KEY, sub(), provider=fake)
     assert fake.calls == 2 and o.score == 5 and not o.needs_review
 
 
 def test_grade_no_response_skips_claude():
-    o = grade(KEY, sub(status="no_response"), client=None)
+    o = grade(KEY, sub(status="no_response"), provider=None)
     assert o.score == 0 and not o.needs_review
 
 
@@ -200,20 +204,84 @@ def test_prepare_shrinks_photos_and_skips_unknown(tmp_path):
         assert max(im.size) == MAX_SIDE
 
 
-def test_grader_sends_pages_to_claude(tmp_path):
-    from app.grading.grader import build_content
+def _pages(tmp_path):
     page = _photo(tmp_path / "p.png", (100, 100))
     pdf = tmp_path / "a.pdf"
     pdf.write_bytes(b"%PDF-1.4 minimal")
-    blocks = build_content(KEY, sub(text="", file_paths=[str(page), str(pdf)]))
+    return build_parts(KEY, sub(text="", file_paths=[str(page), str(pdf)]))
+
+
+def test_claude_blocks(tmp_path):
+    from app.grading.providers import ClaudeProvider
+    shared, student = _pages(tmp_path)
+    blocks = ClaudeProvider(client=object()).blocks(shared, student)
     kinds = [b["type"] for b in blocks]
     assert kinds.count("image") == 1 and kinds.count("document") == 1
-    assert blocks[0].get("cache_control") == {"type": "ephemeral"}  # rubric cached
-    doc = next(b for b in blocks if b["type"] == "document")
-    assert doc["source"]["media_type"] == "application/pdf"
+    assert blocks[len(shared) - 1].get("cache_control") == {"type": "ephemeral"}  # rubric cached
+    assert next(b for b in blocks if b["type"] == "document")["source"]["media_type"] == "application/pdf"
+
+
+def test_gemini_parts(tmp_path):
+    from app.grading.providers import GeminiProvider
+    shared, student = _pages(tmp_path)
+    parts = GeminiProvider(client=object()).parts(shared, student)
+    mimes = [p.inline_data.mime_type for p in parts if p.inline_data]
+    assert mimes == ["image/png", "application/pdf"]
+    assert parts[0].text.startswith("QUESTION:")
+
+
+class _Resp:
+    def __init__(self, parsed=None, text=""):
+        self.parsed, self.text, self.candidates = parsed, text, []
+
+
+def _gemini_with(*outcomes):
+    from app.grading.providers import GeminiProvider
+    calls = []
+
+    def generate_content(**kw):
+        calls.append(kw)
+        o = outcomes[len(calls) - 1]
+        if isinstance(o, Exception):
+            raise o
+        return o
+
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+    return GeminiProvider(client=client), calls
+
+
+def test_gemini_uses_schema_and_retries_rate_limit():
+    from google.genai import errors
+    good = ScoreResult(criteria=[crit("def", 2), crit("fbd", 3)])
+    limited = errors.APIError(429, {"error": {"message": "quota", "status": "RESOURCE_EXHAUSTED"}})
+    prov, calls = _gemini_with(limited, _Resp(parsed=good))
+    waits = []
+    assert prov([{"text": "x"}], [{"text": "y"}], sleep=waits.append) == good
+    assert waits == [20] and len(calls) == 2
+    assert calls[0]["model"] == "gemini-3.8-flash"
+    assert calls[0]["config"].response_schema is ScoreResult
+
+
+def test_gemini_falls_back_to_text_json():
+    good = ScoreResult(criteria=[crit("def", 2), crit("fbd", 3)])
+    prov, _ = _gemini_with(_Resp(parsed=None, text=good.model_dump_json()))
+    assert prov([{"text": "x"}], []) == good
+
+
+def test_gemini_garbage_is_grading_error():
+    from app.grading.providers import GradingError
+    prov, _ = _gemini_with(_Resp(parsed=None, text="sorry"))
+    with pytest.raises(GradingError):
+        prov([{"text": "x"}], [])
+
+
+def test_unknown_provider():
+    from app.grading.providers import GradingError, get_provider
+    with pytest.raises(GradingError, match="Unknown LLM_PROVIDER"):
+        get_provider("gpt")
 
 
 def test_missing_page_gives_clear_error():
     from app.grading.grader import GradingError
     with pytest.raises(GradingError, match="Sync the submissions again"):
-        grade(KEY, sub(file_paths=["/nonexistent/p.png"]), client=FakeClaude())
+        grade(KEY, sub(file_paths=["/nonexistent/p.png"]), provider=FakeLLM())
