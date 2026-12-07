@@ -159,3 +159,11 @@ def test_student_response_kind():
     assert StudentResponse(text="a").kind == "text"
     assert StudentResponse(diagram_paths=["x"]).kind == "image"
     assert StudentResponse(text="a", diagram_paths=["x"]).kind == "text+image"
+
+
+def test_db_url_normalization():
+    from app.db import normalize_url
+    neon = "postgresql://u:p@ep-x.aws.neon.tech/neondb?sslmode=require"
+    assert normalize_url(neon) == "postgresql+psycopg://u:p@ep-x.aws.neon.tech/neondb?sslmode=require"
+    assert normalize_url("postgres://u:p@h/db").startswith("postgresql+psycopg://")
+    assert normalize_url("sqlite:///./x.db") == "sqlite:///./x.db"

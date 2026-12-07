@@ -77,7 +77,7 @@ if [[ -n "${USE_CLOUD_SQL:-}" ]]; then
     --role roles/cloudsql.client --condition=None >/dev/null
   SQL_FLAGS=(--add-cloudsql-instances "$CONN")
 else
-  ask_secret DATABASE_URL "Postgres URL (postgresql+psycopg://user:pass@host/db)"
+  ask_secret DATABASE_URL "Postgres connection string (paste it from Neon/Supabase as-is)"
 fi
 
 echo "==> Building and deploying (Cloud Build, takes ~10 min the first time)"
