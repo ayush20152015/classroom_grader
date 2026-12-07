@@ -167,3 +167,12 @@ def test_db_url_normalization():
     assert normalize_url(neon) == "postgresql+psycopg://u:p@ep-x.aws.neon.tech/neondb?sslmode=require"
     assert normalize_url("postgres://u:p@h/db").startswith("postgresql+psycopg://")
     assert normalize_url("sqlite:///./x.db") == "sqlite:///./x.db"
+
+
+def test_email_allow_list(monkeypatch):
+    from app.auth import router
+    monkeypatch.setattr(router, "get_settings", lambda: SimpleNamespace(allowed_emails=" A@x.com, b@y.com "))
+    assert router.email_allowed("a@x.com")
+    assert not router.email_allowed("evil@z.com")
+    monkeypatch.setattr(router, "get_settings", lambda: SimpleNamespace(allowed_emails=""))
+    assert router.email_allowed("anyone@z.com")

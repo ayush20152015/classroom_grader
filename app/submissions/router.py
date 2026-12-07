@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.auth.router import google_credentials
+from app.auth.router import current_user, google_credentials
 from app.config import get_settings
 from app.db import get_db
 from app.models import Submission
@@ -62,7 +62,9 @@ def sync_submissions(
 
 
 @router.get("/courses/{course_id}/assignments/{coursework_id}/submissions")
-def get_submissions(course_id: str, coursework_id: str, db: Session = Depends(get_db)):
+def get_submissions(
+    course_id: str, coursework_id: str, db: Session = Depends(get_db), _user=Depends(current_user)
+):
     rows = db.query(Submission).filter_by(course_id=course_id, coursework_id=coursework_id).all()
     return [
         {

@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     google_redirect_uri: str = "http://localhost:8000/auth/callback"
 
     session_secret: str = "change-me"
+    # comma-separated Google accounts allowed to sign in; empty = anyone (local dev only)
+    allowed_emails: str = ""
     secure_cookies: bool = False  # True in production (HTTPS only)
     token_encryption_key: str = ""
 

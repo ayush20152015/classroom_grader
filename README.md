@@ -1,3 +1,13 @@
+---
+title: Classroom Grader
+emoji: 📝
+colorFrom: blue
+colorTo: green
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Classroom Grader
 
 Grades Google Classroom submissions against a teacher's rubric with Claude.
@@ -41,22 +51,46 @@ OAuth client of type *Web application* with redirect URI
 Before the first live browser run, check the selectors in
 `app/publisher/browser_selectors.py` against the real Grades page (instructions in the file).
 
-## Deploy to Google Cloud Run
+## Deploy for free: Hugging Face Spaces + Neon
 
-```bash
-brew install --cask google-cloud-sdk
-gcloud auth login
-PROJECT_ID=your-project ./deploy/cloudrun.sh          # bring your own Postgres URL
-PROJECT_ID=your-project USE_CLOUD_SQL=1 ./deploy/cloudrun.sh   # or create Cloud SQL (~$10/month)
-```
+1. **Database:** create a free project at neon.tech (region: Singapore) and copy its
+   connection string (`postgresql://…?sslmode=require`).
+2. **Google OAuth** (no billing needed): in a Google Cloud project, enable the
+   Classroom API and Drive API, configure the OAuth consent screen (add yourself as
+   a test user) and create an OAuth client of type *Web application*.
+3. **Space:** at huggingface.co → New Space → SDK **Docker** → blank template.
+   Its app URL is `https://<username>-<space-name>.hf.space`.
+4. **Secrets:** run `python scripts/gen_secrets.py`, then in the Space's
+   Settings → Variables and secrets add:
 
-The script enables the APIs, creates a Cloud Storage bucket (mounted at `/data`
-for uploads and OCR crops), stores secrets in Secret Manager (you type them at the
-prompts), builds with Cloud Build and deploys. It prints the URL; add
-`<URL>/auth/callback` as an authorized redirect URI on your OAuth client.
+   | Name | Value |
+   |---|---|
+   | `GOOGLE_CLIENT_ID` | from step 2 |
+   | `GOOGLE_CLIENT_SECRET` | from step 2 |
+   | `GOOGLE_REDIRECT_URI` | `https://<username>-<space-name>.hf.space/auth/callback` |
+   | `ANTHROPIC_API_KEY` | your Anthropic API key |
+   | `DATABASE_URL` | Neon connection string, as copied |
+   | `SESSION_SECRET` | from `gen_secrets.py` |
+   | `TOKEN_ENCRYPTION_KEY` | from `gen_secrets.py` |
+   | `ALLOWED_EMAILS` | your Google account(s), comma-separated; nobody else can sign in |
 
-The browser publisher (Playwright) is not in the server image: run it on your own
-computer against the same database. API publishing works from Cloud Run.
+5. **OAuth redirect:** add the same `…/auth/callback` URL as an authorized redirect
+   URI on the OAuth client.
+6. **Push the code:**
+   ```bash
+   git remote add space https://huggingface.co/spaces/<username>/<space-name>
+   git push space main
+   ```
+   Use a Hugging Face access token (write) as the password. The first build takes
+   ~10 minutes.
+7. Open `https://<username>-<space-name>.hf.space/auth/login` directly (not the
+   huggingface.co page: Google sign-in can't run inside its frame).
+
+Free-tier notes: the Space sleeps after 48 h without visits and wakes on the next
+one; uploaded files and OCR crops live in `/tmp` and are lost on restart (grades
+stay in Neon). Claude usage is billed to your Anthropic account.
+
+`deploy/cloudrun.sh` is kept as a paid alternative (Google Cloud Run).
 
 ## Tests
 

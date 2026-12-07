@@ -5,6 +5,7 @@ from googleapiclient.discovery import build
 from sqlalchemy.orm import Session
 
 from app.auth.google import decrypt_credentials, encrypt_credentials, fresh, make_flow
+from app.config import get_settings
 from app.db import get_db
 from app.models import User
 
@@ -36,6 +37,8 @@ def callback(request: Request, db: Session = Depends(get_db)):
     creds = flow.credentials
 
     email = build("oauth2", "v2", credentials=creds).userinfo().get().execute()["email"]
+    if not email_allowed(email):
+        raise HTTPException(403, f"{email} is not allowed to use this app")
     user = db.query(User).filter_by(email=email).one_or_none()
     if user is None:
         user = User(email=email, encrypted_token="")
@@ -45,6 +48,11 @@ def callback(request: Request, db: Session = Depends(get_db)):
 
     request.session["user_id"] = user.id
     return RedirectResponse("/docs")
+
+
+def email_allowed(email: str) -> bool:
+    allowed = {e.strip().lower() for e in get_settings().allowed_emails.split(",") if e.strip()}
+    return not allowed or email.lower() in allowed
 
 
 @router.post("/logout")
