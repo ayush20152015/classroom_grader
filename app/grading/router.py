@@ -30,6 +30,7 @@ def _serialize(g: Grade, sub: Submission) -> dict:
         "needs_review": g.needs_review,
         "review_reasons": g.review_reasons,
         "approved": g.approved,
+        "model": g.model or "",
     }
 
 
@@ -39,6 +40,7 @@ def grade_one(db: Session, key, sub: Submission) -> Grade:
     g.answer_key_id = key.id
     g.score, g.max_marks, g.normalized = o.score, o.max_marks, o.normalized
     g.breakdown, g.needs_review, g.review_reasons = o.breakdown, o.needs_review, o.review_reasons
+    g.model = o.model
     g.approved = not o.needs_review  # clean grades are auto-approved; flagged ones wait for the teacher
     db.add(g)
     db.commit()

@@ -19,6 +19,7 @@ class GradeOutcome:
     breakdown: list[dict]
     needs_review: bool
     review_reasons: list[str] = field(default_factory=list)
+    model: str = ""  # which model graded it ("" = no model needed, e.g. no submission)
 
 
 def build_parts(key, sub) -> tuple[list[Part], list[Part]]:
@@ -114,7 +115,9 @@ def grade(key, sub, provider: Provider | None = None) -> GradeOutcome:
         # one retry with the same input; if still wrong, keep what matches and flag it
         criteria, problems = enforce_rubric(_ask(provider, shared, student), key.rubric)
 
-    return _outcome(key, criteria, problems, sub)
+    out = _outcome(key, criteria, problems, sub)
+    out.model = getattr(provider, "last_model", "") or getattr(provider, "name", "")
+    return out
 
 
 def _outcome(key, criteria, problems, sub=None) -> GradeOutcome:

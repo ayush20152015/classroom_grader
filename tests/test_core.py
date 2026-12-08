@@ -297,3 +297,36 @@ def test_missing_page_gives_clear_error():
     from app.grading.grader import GradingError
     with pytest.raises(GradingError, match="Fetch the submissions again"):
         grade(KEY, sub(file_paths=["/nonexistent/p.png"]), provider=FakeLLM())
+
+
+# ---------- free-tier model rotation ----------
+def test_choose_models_auto_order():
+    from app.grading.providers import choose_models
+    avail = ["gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-3.8-flash-tts", "gemini-3.8-pro",
+             "gemma-4-12b-it", "gemma-4-31b-it", "gemma-4-1b-it", "text-embedding-005"]
+    assert choose_models("auto", "gemini-3.8-flash", avail) == [
+        "gemini-3.8-flash", "gemini-3.8-flash-lite", "gemma-4-31b-it", "gemma-4-12b-it"]
+    assert choose_models("a, b", "x", avail) == ["a", "b"]
+
+
+def test_gemini_moves_to_next_model_when_daily_quota_is_out(monkeypatch):
+    from google.genai import errors
+
+    import app.grading.providers as pv
+    good = ScoreResult(criteria=[crit("def", 2), crit("fbd", 3)])
+    daily = errors.APIError(429, {"error": {"message": "quota GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+                                            "status": "RESOURCE_EXHAUSTED"}})
+    prov, calls = _gemini_with(daily, _Resp(parsed=None, text=f"Here you go:\n```json\n{good.model_dump_json()}\n```"))
+    monkeypatch.setattr(pv, "_exhausted", {})
+    monkeypatch.setattr(prov, "models", lambda: ["gemini-3.8-flash", "gemma-4-31b-it"])
+    assert prov([{"text": "x"}], [{"text": "y"}], sleep=lambda s: None) == good
+    assert [c["model"] for c in calls] == ["gemini-3.8-flash", "gemma-4-31b-it"]
+    assert calls[1]["config"] is None  # Gemma: prompt goes in the message instead
+    assert prov.last_model == "gemma-4-31b-it"
+    assert pv._exhausted.get("gemini-3.8-flash")  # remembered: skipped next time
+
+    # all models out → one RateLimited for the queue to wait on
+    monkeypatch.setattr(pv, "_exhausted", {"gemini-3.8-flash": 9e12, "gemma-4-31b-it": 9e12})
+    with pytest.raises(pv.RateLimited) as e:
+        prov([{"text": "x"}], [])
+    assert e.value.daily

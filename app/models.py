@@ -57,6 +57,7 @@ class Grade(Base):
     needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
     approved: Mapped[bool] = mapped_column(Boolean, default=False)
     review_reasons: Mapped[list] = mapped_column(JSON, default=list)
+    model: Mapped[str | None] = mapped_column(String, nullable=True)  # which model graded it
 
 
 class PublishJob(Base):

@@ -86,6 +86,18 @@ OAuth client before signing in through it.
    need the browser publisher on your own computer (`python scripts/classroom_login.py`
    once, and check the selectors in `app/publisher/browser_selectors.py`).
 
+## Staying on the free tier
+
+Each Gemini model has its own daily free quota (the main Flash model allows only
+about 20 requests a day). With `GEMINI_MODELS=auto` the grader starts with
+`GEMINI_MODEL`, and when that model's daily quota is used up it moves on to the
+other Flash models and then the Gemma models your key can use, which usually
+allow far more requests per day. When every model is used up, grading pauses and
+carries on by itself after the daily reset (midnight Pacific). Each grade records
+which model produced it. To pin the order yourself, set a comma-separated list,
+e.g. `GEMINI_MODELS=gemini-3.8-flash,gemma-4-31b-it`. See your limits at
+https://ai.dev/rate-limit.
+
 ## Stateless design and scaling
 
 Nothing important lives in one server's memory or disk:

@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     llm_provider: str = "gemini"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"
+    # models to fall back to when one's daily free quota is used up (each has its own):
+    # "auto" = gemini_model, other Flash models, then Gemma; or a comma-separated list
+    gemini_models: str = "auto"
     claude_model: str = "claude-opus-5-5"
     # a total within this many marks of a grade boundary is flagged for review
     boundary_margin: float = 0.5

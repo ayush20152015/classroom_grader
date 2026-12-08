@@ -16,6 +16,8 @@ services:
         sync: false
       - key: LLM_PROVIDER          # gemini (free) or claude (paid)
         value: gemini
+      - key: GEMINI_MODELS         # auto = rotate through every free model when one's daily quota runs out
+        value: auto
       - key: GEMINI_API_KEY        # free: aistudio.google.com → Get API key
         sync: false
       - key: ANTHROPIC_API_KEY     # only if LLM_PROVIDER=claude; leave empty otherwise

@@ -206,6 +206,7 @@ function detailHtml(r) {
         ${c.source === "interpreted" ? '<span class="pill info">interpreted</span>' : ""}</div>
       <div>${esc(c.reason)}</div>
       ${c.evidence ? `<div class="evidence small">“${esc(c.evidence)}”</div>` : ""}</div>`).join("")}
+    ${r.model ? `<p class="small muted">Graded by ${esc(r.model)}</p>` : ""}
     <div class="btn-row" style="margin-top:.75rem">
       <label style="margin:0">Score</label>
       <input type="number" step="any" min="0" max="${esc(r.max)}" value="${esc(r.score)}" class="override" style="width:100px">
