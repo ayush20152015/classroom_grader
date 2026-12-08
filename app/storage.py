@@ -47,7 +47,11 @@ class LocalStore:
 
 class SupabaseStore:
     def __init__(self, url: str, service_key: str, bucket: str, transport: httpx.BaseTransport | None = None):
-        self.base = url.rstrip("/") + "/storage/v1"
+        # Accept the URL however Supabase shows it (".../rest/v1/" included).
+        root = url.strip().rstrip("/")
+        for suffix in ("/rest/v1", "/storage/v1"):
+            root = root.removesuffix(suffix)
+        self.base = root + "/storage/v1"
         self.bucket = bucket
         self.http = httpx.Client(
             headers={"Authorization": f"Bearer {service_key}", "apikey": service_key},

@@ -155,6 +155,7 @@ def test_supabase_store_round_trip():
             return httpx.Response(400, json={"error": "not_found"})
         return httpx.Response(200, content=b"" if req.method == "HEAD" else objects[key])
 
+    assert SupabaseStore("https://p.supabase.co/rest/v1/", "k", "b", transport=httpx.MockTransport(fake)).base == "https://p.supabase.co/storage/v1"
     st = SupabaseStore("https://proj.supabase.co/", "svc", "grader-files", transport=httpx.MockTransport(fake))
     assert st.put("submissions/w/s/p.jpg", b"jpeg") == "submissions/w/s/p.jpg"
     assert st.get("submissions/w/s/p.jpg") == b"jpeg"
