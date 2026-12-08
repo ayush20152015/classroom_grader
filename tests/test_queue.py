@@ -167,3 +167,59 @@ def test_supabase_store_round_trip():
     except FileMissing:
         pass
     assert all(auth == "Bearer svc" for _, _, auth in seen)
+
+
+def test_quota_error_pauses_grading_instead_of_failing(monkeypatch):
+    import app.grading.router as gr
+    from app.grading.providers import RateLimited
+
+    def out_of_quota(key, sub):
+        raise RateLimited("Gemini daily free quota used up", 3600, True)
+
+    monkeypatch.setattr(gr, "grade", out_of_quota)
+    with SessionLocal() as db:
+        u = _user(db)
+        db.add(AnswerKey(course_id="c", coursework_id="cwQ", total_marks=2, min_marks=0, diagram_paths=[], warnings=[],
+                         rubric=[{"id": "a", "criterion": "Defines F = ma", "marks": 2}]))
+        for i in range(3):
+            db.add(Submission(id=f"q{i}", course_id="c", coursework_id="cwQ", student_id="u", student_name=f"Q{i}",
+                              status="turned_in", text="F = ma", file_paths=[], skipped_files=[]))
+        parent = Job(kind="group", ref="grade:cwQ", user_id=u.id, status="done")
+        db.add(parent)
+        db.commit()
+        for i in range(3):
+            db.add(Job(kind="grade", ref="cwQ", label=f"Q{i}", user_id=u.id, group_id=parent.id,
+                       payload={"coursework_id": "cwQ", "submission_id": f"q{i}"}))
+        db.commit()
+        _drain(db)  # first job hits the quota; the others are held, nothing fails
+        jobs = db.query(Job).filter_by(group_id=parent.id).all()
+        assert all(j.status == "queued" and j.run_after is not None for j in jobs)
+        assert all(j.attempts == 0 for j in jobs)
+        p = workqueue.progress(db, parent)
+        assert p["status"] == "running" and p["waiting"] == 3 and p["failed"] == []
+        assert "daily free quota" in p["wait_reason"] and p["resume_at"]
+
+        # Once the wait is over, the jobs run.
+        for j in jobs:
+            j.run_after = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.commit()
+        from tests.test_core import FakeLLM, crit
+        from app.grading.grader import grade
+        from app.schemas import ScoreResult
+        fake = FakeLLM(*[ScoreResult(criteria=[crit("a", 2)]) for _ in range(3)])
+        monkeypatch.setattr(gr, "grade", lambda key, sub: grade(key, sub, provider=fake))
+        _drain(db)
+        assert workqueue.progress(db, parent)["status"] == "done" and fake.calls == 3
+
+
+def test_rate_limit_parsing():
+    from datetime import datetime, timezone
+
+    from app.grading.providers import rate_limit_info, seconds_until_pacific_midnight
+
+    daily = "429 RESOURCE_EXHAUSTED ... quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier ... 'retryDelay': '41s'"
+    assert rate_limit_info(daily) == (41.0, True)
+    assert rate_limit_info("429 per minute limit") == (None, False)
+    # 23:00 Pacific (07:00 UTC next day in winter) → about an hour to reset
+    secs = seconds_until_pacific_midnight(datetime(2026, 12, 8, 7, 0, tzinfo=timezone.utc))
+    assert 3600 <= secs <= 3600 + 180

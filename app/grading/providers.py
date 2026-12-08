@@ -5,8 +5,11 @@ LLM_PROVIDER=gemini  free tier (Google may use free-tier content to improve its 
 LLM_PROVIDER=claude  paid; API data isn't used for training by default
 """
 
+import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from app.config import get_settings
 from app.grading.prompts import GRADING_PROMPT
@@ -67,6 +70,29 @@ class ClaudeProvider:
         return resp.parsed_output
 
 
+class RateLimited(GradingError):
+    """The provider's quota is used up; try again after `retry_after` seconds."""
+
+    def __init__(self, msg: str, retry_after: float, daily: bool):
+        super().__init__(msg)
+        self.retry_after, self.daily = retry_after, daily
+
+
+def seconds_until_pacific_midnight(now: datetime | None = None) -> float:
+    """Gemini's daily quotas reset at midnight Pacific time."""
+    tz = ZoneInfo("America/Los_Angeles")
+    now = (now or datetime.now(timezone.utc)).astimezone(tz)
+    nxt = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return (nxt - now).total_seconds() + 120  # small margin
+
+
+def rate_limit_info(err_text: str) -> tuple[float | None, bool]:
+    """(retry delay the API suggested, whether the daily quota is the one used up)."""
+    m = re.search(r"retryDelay['\"]?\s*:\s*['\"]?(\d+(?:\.\d+)?)s", err_text)
+    daily = bool(re.search(r"PerDay|per day|daily", err_text, re.I))
+    return (float(m.group(1)) if m else None), daily
+
+
 class GeminiProvider:
     name = "gemini"
 
@@ -107,11 +133,16 @@ class GeminiProvider:
                 )
                 break
             except self._errors.APIError as e:
-                if getattr(e, "code", None) == 429 and attempt < len(self.RATE_LIMIT_WAITS):
-                    sleep(self.RATE_LIMIT_WAITS[attempt])
+                if getattr(e, "code", None) != 429:
+                    raise GradingError(f"Gemini API error: {e}") from e
+                delay, daily = rate_limit_info(str(e))
+                if daily:
+                    # No point waiting in-process: the quota is back tomorrow.
+                    raise RateLimited("Gemini daily free quota used up", seconds_until_pacific_midnight(), True) from e
+                if attempt < len(self.RATE_LIMIT_WAITS):
+                    sleep(max(self.RATE_LIMIT_WAITS[attempt], min(delay or 0, 90)))
                     continue
-                hint = " (free-tier rate limit: wait a minute and retry)" if getattr(e, "code", None) == 429 else ""
-                raise GradingError(f"Gemini API error: {e}{hint}") from e
+                raise RateLimited("Gemini per-minute limit", max(delay or 0, 60), False) from e
 
         if isinstance(resp.parsed, ScoreResult):
             return resp.parsed

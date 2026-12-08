@@ -46,6 +46,24 @@ def handler(kind: str):
     return deco
 
 
+class Defer(Exception):
+    """Raise from a handler to run the job again after `seconds` (not counted as an attempt)."""
+
+    def __init__(self, seconds: float, reason: str):
+        super().__init__(reason)
+        self.seconds = seconds
+
+
+def defer_kind(db: Session, kind: str, until: datetime, reason: str):
+    """Hold every queued job of a kind until `until` (e.g. all grading when the AI quota is out)."""
+    db.execute(
+        update(Job).where(Job.kind == kind, Job.status == "queued")
+        .where((Job.run_after.is_(None)) | (Job.run_after < until))
+        .values(run_after=until, error=reason)
+    )
+    db.commit()
+
+
 class Retry(Exception):
     """Raise from a handler to put the job back in the queue (counts as an attempt)."""
 
@@ -86,8 +104,17 @@ def progress(db: Session, job: Job) -> dict:
         status = "running"
     else:
         status = "cancelled" if job.status == "cancelled" else "done"
+    now = _now()
+    waiting = children.filter(Job.status == "queued", Job.run_after > now)
+    first = waiting.order_by(Job.run_after).first()
+    resume_at = first.run_after if first else None
+    if resume_at is not None and resume_at.tzinfo is None:  # SQLite drops the zone
+        resume_at = resume_at.replace(tzinfo=timezone.utc)
     return {
         "id": job.id,
+        "waiting": waiting.count(),
+        "resume_at": resume_at.isoformat() if resume_at else None,
+        "wait_reason": first.error if first else "",
         "kind": job.kind,
         "status": status,
         "error": job.error,
@@ -125,7 +152,13 @@ def _requeue_stale(db: Session):
 
 
 def claim(db: Session) -> Job | None:
-    q = select(Job.id).where(Job.status == "queued", Job.kind != "group").order_by(Job.id).limit(1)
+    now = _now()
+    q = (
+        select(Job.id)
+        .where(Job.status == "queued", Job.kind != "group")
+        .where((Job.run_after.is_(None)) | (Job.run_after <= now))
+        .order_by(Job.id).limit(1)
+    )
     if db.bind.dialect.name == "postgresql":
         q = q.with_for_update(skip_locked=True)
     job_id = db.execute(q).scalar()
@@ -161,6 +194,11 @@ def run_one(db: Session) -> bool:
         db.refresh(job)
         if job.status == "running":
             job.status = "done"
+    except Defer as e:
+        db.rollback()
+        job = db.get(Job, job.id)
+        job.status, job.attempts, job.error = "queued", max(job.attempts - 1, 0), str(e)[:500]
+        job.run_after = _now() + timedelta(seconds=e.seconds)
     except Retry as e:
         db.rollback()
         job = db.get(Job, job.id)
@@ -201,7 +239,11 @@ def _keepalive():
         time.sleep(KEEPALIVE_SECONDS)
         try:
             with SessionLocal() as db:
-                pending = db.query(Job).filter(Job.status.in_(ACTIVE), Job.kind != "group").count()
+                soon = _now() + timedelta(minutes=10)
+                pending = (
+                    db.query(Job).filter(Job.status.in_(ACTIVE), Job.kind != "group")
+                    .filter((Job.run_after.is_(None)) | (Job.run_after <= soon)).count()
+                )
             if pending:
                 urllib.request.urlopen(f"{url}/health", timeout=20).read()
         except Exception:

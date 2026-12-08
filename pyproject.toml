@@ -13,6 +13,7 @@ dependencies = [
     "cryptography",
     "pillow",
     "httpx",
+    "tzdata",
     "anthropic",
     "google-genai",
     "google-auth",

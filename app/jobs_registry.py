@@ -1,6 +1,7 @@
 """Handlers for each kind of background job (run by app.workqueue workers)."""
 
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -8,11 +9,12 @@ from sqlalchemy.orm import Session
 from app.answer_key.router import latest_key
 from app.auth.google import decrypt_credentials, fresh
 from app.grading.grader import GradingError
+from app.grading.providers import RateLimited
 from app.models import Job, Submission, User
 from app.storage import store
 from app.submissions import files as subfiles
 from app.submissions.classroom import ClassroomClient, drive_file_ids, map_status
-from app.workqueue import handler, notify
+from app.workqueue import Defer, defer_kind, handler, notify
 
 
 def _client(db: Session, job: Job) -> ClassroomClient:
@@ -91,6 +93,12 @@ def grade(db: Session, job: Job):
     sub = db.get(Submission, job.payload["submission_id"])
     try:
         grade_one(db, key, sub)
+    except RateLimited as e:
+        # The quota is shared by every grading job: hold them all, then carry on.
+        until = datetime.now(timezone.utc) + timedelta(seconds=e.retry_after)
+        reason = "Waiting for the AI's daily free quota to reset" if e.daily else "Waiting for the AI's per-minute limit"
+        defer_kind(db, "grade", until, reason)
+        raise Defer(e.retry_after, reason) from e
     except GradingError as e:
         raise RuntimeError(str(e)) from e
 

@@ -280,7 +280,14 @@ async function tabGrade({ courseId, workId, show }) {
         continue;
       }
       if (job.status !== "running") break;
-      const n = job.total == null ? "Getting the list of submissions…" : `${verb} ${job.done} of ${job.total}`;
+      let n = job.total == null ? "Getting the list of submissions…" : `${verb} ${job.done} of ${job.total}`;
+      if (job.waiting && job.resume_at) {
+        const at = new Date(job.resume_at);
+        const when = at.toDateString() === new Date().toDateString()
+          ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : at.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+        n += ` · <b>paused</b>: ${esc(job.wait_reason)}. ${job.waiting} left, resumes automatically at ${esc(when)}`;
+      }
       prog.innerHTML = `<span class="spinner"></span> ${n}${job.current.length ? ` · now: ${esc(job.current.join(", "))}` : ""}
         <button class="btn small" id="cancel-job" style="margin-left:.5rem">Stop</button>
         <br><span class="small">This runs on the server: you can close this page and come back.</span>`;

@@ -95,4 +95,5 @@ class Job(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str] = mapped_column(Text, default="")
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    run_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # waiting (e.g. AI quota)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
