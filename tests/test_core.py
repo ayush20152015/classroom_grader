@@ -137,6 +137,18 @@ def test_grade_no_response_skips_claude():
     assert o.score == 0 and not o.needs_review
 
 
+def test_grade_empty_turn_in_is_zero_without_llm():
+    o = grade(KEY, sub(text="  ", file_paths=[]), provider=None)
+    assert o.score == 0 and o.normalized == 0 and not o.needs_review
+    assert o.breakdown[0]["reason"].startswith("Turned in empty")
+
+
+def test_grade_only_unreadable_files_is_zero_and_flagged():
+    o = grade(KEY, sub(text="", file_paths=[], skipped_files=["essay.docx"]), provider=None)
+    assert o.score == 0 and o.needs_review
+    assert any("essay.docx" in r for r in o.review_reasons)
+
+
 # ---------- Classroom mapping / Service V ----------
 def test_map_status():
     assert map_status({"state": "TURNED_IN"}) == "turned_in"

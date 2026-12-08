@@ -86,16 +86,25 @@ def _ask(provider: Provider, shared, student) -> ScoreResult:
         raise GradingError(str(e))
 
 
+def _zero(key, reason: str) -> list[CriterionResult]:
+    return [
+        CriterionResult(
+            criterion_id=r["id"], awarded=0, source="rubric", match="not_attempted",
+            evidence="", reason=reason, needs_review=False,
+        )
+        for r in key.rubric
+    ]
+
+
 def grade(key, sub, provider: Provider | None = None) -> GradeOutcome:
+    # Nothing to grade → 0 without asking the model.
     if sub.status == "no_response":
-        crit = [
-            CriterionResult(
-                criterion_id=r["id"], awarded=0, source="rubric", match="not_attempted",
-                evidence="", reason="No submission", needs_review=False,
-            )
-            for r in key.rubric
-        ]
-        return _outcome(key, crit, [])
+        return _outcome(key, _zero(key, "No submission"), [])
+    if not (sub.text or "").strip() and not sub.file_paths:
+        if getattr(sub, "skipped_files", None):
+            # Files were attached but none could be read: 0, and the teacher checks it.
+            return _outcome(key, _zero(key, "No readable answer (attachments could not be read)"), [], sub)
+        return _outcome(key, _zero(key, "Turned in empty: no answer text or files"), [])
 
     provider = provider or get_provider()
     shared, student = build_parts(key, sub)
