@@ -268,11 +268,19 @@ async function tabGrade({ courseId, workId, show }) {
     let job = await api(`/courses/${courseId}/assignments/${workId}/sync`, { method: "POST" });
     const prog = $("#progress");
     while (job.status === "running") {
-      const n = job.total == null ? "Listing submissions…" : `Fetched ${job.done} of ${job.total}`;
+      const n = job.total == null ? "Listing submissions…" : `Fetched ${job.done} of ${job.total}${job.reused ? ` (${job.reused} already up to date)` : ""}`;
       prog.innerHTML = `<span class="spinner"></span> ${n}${job.current.length ? ` · downloading: ${esc(job.current.join(", "))}` : ""}
-        <br><span class="small">Big PDFs and photos can take a few minutes. You can leave this page; it keeps going.</span>`;
+        <br><span class="small">Big PDFs and photos can take a while. If it stops part-way, click Fetch again: it carries on where it left off.</span>`;
       await new Promise((r) => setTimeout(r, 2000));
-      job = await api(`/sync-jobs/${job.id}`);
+      try { job = await api(`/sync-jobs/${job.id}`); }
+      catch (e) {
+        if (e.status === 404 || e.status >= 500 || e.status === undefined) {
+          await show("grade");
+          $("#progress").innerHTML = `<div class="notice warn">${esc(e.status === 404 ? e.message : "Lost contact with the server (it may be restarting).")} Click <b>Fetch from Classroom</b> again to continue.</div>`;
+          return;
+        }
+        throw e;
+      }
     }
     if (job.status === "failed") throw new Error(job.error);
     toast(job.errors.length ? `Fetched ${job.done - job.errors.length} of ${job.total}; ${job.errors.length} failed` : `Fetched ${job.done} submission(s)`, job.errors.length > 0);

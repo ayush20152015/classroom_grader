@@ -32,15 +32,16 @@ def list_assignments(course_id: str, creds=Depends(google_credentials)):
 @router.post("/courses/{course_id}/assignments/{coursework_id}/sync", status_code=202)
 def sync_submissions(course_id: str, coursework_id: str, creds=Depends(google_credentials)):
     """Start fetching submissions + attachments in the background; poll /sync-jobs/{id}."""
-    return sync_jobs.start(creds, course_id, coursework_id)
+    job = sync_jobs.start(creds, course_id, coursework_id)
+    return {k: v for k, v in job.items() if not k.startswith("_")}
 
 
 @router.get("/sync-jobs/{job_id}")
 def sync_status(job_id: str, _user=Depends(current_user)):
     job = sync_jobs.get(job_id)
     if not job:
-        raise HTTPException(404, "Sync job not found (the server may have restarted). Start it again.")
-    return job
+        raise HTTPException(404, "The server restarted during the fetch. Click Fetch again: finished students are kept and it carries on.")
+    return {k: v for k, v in job.items() if not k.startswith("_")}
 
 
 @router.get("/courses/{course_id}/assignments/{coursework_id}/submissions")
