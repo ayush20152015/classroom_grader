@@ -20,6 +20,13 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./grader.db"
     storage_dir: Path = Path("./storage")
+    # local = files on this machine's disk; supabase = shared bucket (needed for >1 server)
+    storage_backend: str = "local"
+    supabase_url: str = ""
+    supabase_service_key: str = ""
+    supabase_bucket: str = "grader-files"
+    # background worker threads in each web process (0 = run `python -m app.worker` separately)
+    worker_threads: int = 2
     default_course_id: str = "871022945550"
 
     # gemini = free tier (Google may use free-tier content to improve its products)

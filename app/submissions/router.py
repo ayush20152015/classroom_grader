@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.auth.router import current_user, google_credentials
 from app.db import get_db
-from app.models import Submission
-from app.submissions import sync_jobs
+from app.models import Submission, User
+from app import workqueue
 from app.submissions.classroom import ClassroomClient
 
 router = APIRouter(tags=["submissions"])
@@ -30,18 +30,15 @@ def list_assignments(course_id: str, creds=Depends(google_credentials)):
 
 
 @router.post("/courses/{course_id}/assignments/{coursework_id}/sync", status_code=202)
-def sync_submissions(course_id: str, coursework_id: str, creds=Depends(google_credentials)):
-    """Start fetching submissions + attachments in the background; poll /sync-jobs/{id}."""
-    job = sync_jobs.start(creds, course_id, coursework_id)
-    return {k: v for k, v in job.items() if not k.startswith("_")}
-
-
-@router.get("/sync-jobs/{job_id}")
-def sync_status(job_id: str, _user=Depends(current_user)):
-    job = sync_jobs.get(job_id)
-    if not job:
-        raise HTTPException(404, "The server restarted during the fetch. Click Fetch again: finished students are kept and it carries on.")
-    return {k: v for k, v in job.items() if not k.startswith("_")}
+def sync_submissions(
+    course_id: str, coursework_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)
+):
+    """Queue a fetch of submissions + attachments; poll GET /jobs/{job_id}."""
+    job = workqueue.active_group(db, "sync", coursework_id) or workqueue.enqueue(
+        db, "sync", ref=coursework_id, label="fetch", user_id=user.id,
+        payload={"course_id": course_id, "coursework_id": coursework_id},
+    )
+    return {"job_id": job.id}
 
 
 @router.get("/courses/{course_id}/assignments/{coursework_id}/submissions")

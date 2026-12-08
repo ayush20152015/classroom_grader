@@ -12,6 +12,7 @@ dependencies = [
     "psycopg[binary]",
     "cryptography",
     "pillow",
+    "httpx",
     "anthropic",
     "google-genai",
     "google-auth",

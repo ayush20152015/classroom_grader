@@ -1,4 +1,5 @@
 import json
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -8,10 +9,10 @@ from sqlalchemy.orm import Session
 
 from app.answer_key.validator import validate
 from app.auth.router import current_user
-from app.config import get_settings
 from app.db import get_db
 from app.models import AnswerKey
 from app.schemas import RubricItem
+from app.storage import store
 from app.submissions.files import prepare_image
 
 router = APIRouter(tags=["answer-key"])
@@ -42,21 +43,20 @@ async def upload_answer_key(
     if errors:
         raise HTTPException(422, {"errors": errors, "warnings": warnings})
 
-    out = get_settings().storage_dir / "answer_keys" / coursework_id
-    out.mkdir(parents=True, exist_ok=True)
     paths = []
-    for f in diagrams:
-        ctype = f.content_type or ""
-        if not (ctype.startswith("image/") or ctype == "application/pdf"):
-            raise HTTPException(422, {"errors": [f"{f.filename} is not an image or PDF"]})
-        p = out / f"{uuid.uuid4().hex}_{Path(f.filename or 'file').name}"
-        p.write_bytes(await f.read())
-        if ctype.startswith("image/"):
-            try:
-                p = prepare_image(p, out)
-            except OSError:
-                raise HTTPException(422, {"errors": [f"{f.filename} could not be opened as an image"]})
-        paths.append(str(p))
+    with tempfile.TemporaryDirectory() as tmp:
+        for f in diagrams:
+            ctype = f.content_type or ""
+            if not (ctype.startswith("image/") or ctype == "application/pdf"):
+                raise HTTPException(422, {"errors": [f"{f.filename} is not an image or PDF"]})
+            p = Path(tmp) / f"{uuid.uuid4().hex[:8]}_{Path(f.filename or 'file').name}"
+            p.write_bytes(await f.read())
+            if ctype.startswith("image/"):
+                try:
+                    p = prepare_image(p, Path(tmp) / "ready")
+                except OSError:
+                    raise HTTPException(422, {"errors": [f"{f.filename} could not be opened as an image"]})
+            paths.append(store().put(f"answer_keys/{coursework_id}/{p.name}", p.read_bytes()))
 
     key = AnswerKey(
         course_id=course_id,

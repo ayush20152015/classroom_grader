@@ -1,0 +1,100 @@
+"""Where uploaded and downloaded files live.
+
+Files are addressed by a key such as "submissions/<cw>/<sub>/pages/01_p1.jpg".
+- local:    keys are paths under STORAGE_DIR (development, tests, one machine).
+- supabase: keys are objects in a private Supabase Storage bucket, so any
+            server or worker can read what another one wrote (stateless app).
+"""
+
+import logging
+import mimetypes
+from functools import lru_cache
+from pathlib import Path
+
+import httpx
+
+from app.config import get_settings
+
+
+class FileMissing(FileNotFoundError):
+    pass
+
+
+class LocalStore:
+    def __init__(self, root: Path):
+        self.root = root
+
+    def _path(self, key: str) -> Path:
+        p = Path(key)
+        # Older rows stored full paths; accept those as they are.
+        return p if p.is_absolute() or p.exists() else self.root / key
+
+    def put(self, key: str, data: bytes, content_type: str | None = None) -> str:
+        p = self.root / key
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        return key
+
+    def get(self, key: str) -> bytes:
+        p = self._path(key)
+        if not p.exists():
+            raise FileMissing(key)
+        return p.read_bytes()
+
+    def exists(self, key: str) -> bool:
+        return self._path(key).exists()
+
+
+class SupabaseStore:
+    def __init__(self, url: str, service_key: str, bucket: str, transport: httpx.BaseTransport | None = None):
+        self.base = url.rstrip("/") + "/storage/v1"
+        self.bucket = bucket
+        self.http = httpx.Client(
+            headers={"Authorization": f"Bearer {service_key}", "apikey": service_key},
+            timeout=httpx.Timeout(120, connect=15),
+            transport=transport,
+        )
+        self._ensure_bucket()
+
+    def _ensure_bucket(self):
+        r = self.http.post(f"{self.base}/bucket", json={"id": self.bucket, "name": self.bucket, "public": False})
+        if r.status_code not in (200, 201, 400, 409):  # 400/409 = already exists
+            r.raise_for_status()
+
+    def _url(self, key: str) -> str:
+        return f"{self.base}/object/{self.bucket}/{key.lstrip('/')}"
+
+    def put(self, key: str, data: bytes, content_type: str | None = None) -> str:
+        ctype = content_type or mimetypes.guess_type(key)[0] or "application/octet-stream"
+        for attempt in range(3):
+            try:
+                r = self.http.post(self._url(key), content=data, headers={"Content-Type": ctype, "x-upsert": "true"})
+                r.raise_for_status()
+                return key
+            except httpx.TransportError:
+                if attempt == 2:
+                    raise
+        return key
+
+    def get(self, key: str) -> bytes:
+        r = self.http.get(self._url(key))
+        if r.status_code in (400, 404):
+            raise FileMissing(key)
+        r.raise_for_status()
+        return r.content
+
+    def exists(self, key: str) -> bool:
+        r = self.http.head(self._url(key))
+        return r.status_code == 200
+
+
+@lru_cache
+def store() -> LocalStore | SupabaseStore:
+    s = get_settings()
+    if s.storage_backend == "supabase":
+        if s.supabase_url and s.supabase_service_key:
+            return SupabaseStore(s.supabase_url, s.supabase_service_key, s.supabase_bucket)
+        logging.getLogger("storage").warning(
+            "STORAGE_BACKEND=supabase but SUPABASE_URL/SUPABASE_SERVICE_KEY are empty: using local disk"
+        )
+    return LocalStore(s.storage_dir)

@@ -1,13 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import workqueue
 from app.answer_key.router import latest_key
 from app.auth.router import current_user
 from app.db import get_db
 from app.grading.grader import GradingError, grade
 from app.grading.normalize import normalized_score
-from app.models import AnswerKey, Grade, Submission
+from app.models import AnswerKey, Grade, Job, Submission, User
 
 router = APIRouter(prefix="/grades", tags=["grading"], dependencies=[Depends(current_user)])
 
@@ -15,10 +17,6 @@ router = APIRouter(prefix="/grades", tags=["grading"], dependencies=[Depends(cur
 class GradeRequest(BaseModel):
     coursework_id: str
     submission_id: str
-
-
-class BatchRequest(BaseModel):
-    coursework_id: str
 
 
 def _serialize(g: Grade, sub: Submission) -> dict:
@@ -35,7 +33,7 @@ def _serialize(g: Grade, sub: Submission) -> dict:
     }
 
 
-def _grade_one(db: Session, key, sub: Submission) -> Grade:
+def grade_one(db: Session, key, sub: Submission) -> Grade:
     o = grade(key, sub)
     g = db.query(Grade).filter_by(submission_id=sub.id).one_or_none() or Grade(submission_id=sub.id)
     g.answer_key_id = key.id
@@ -61,21 +59,39 @@ def grade_submission(req: GradeRequest, db: Session = Depends(get_db)):
     if sub is None or sub.coursework_id != req.coursework_id:
         raise HTTPException(404, "Submission not found: sync submissions first")
     try:
-        return _serialize(_grade_one(db, key, sub), sub)
+        return _serialize(grade_one(db, key, sub), sub)
     except GradingError as e:
         raise HTTPException(502, str(e))
 
 
-@router.post("/batch")
-def grade_all(req: BatchRequest, db: Session = Depends(get_db)):
-    key = _key_or_404(db, req.coursework_id)
-    out, failed = [], []
-    for sub in db.query(Submission).filter_by(coursework_id=req.coursework_id).all():
-        try:
-            out.append(_serialize(_grade_one(db, key, sub), sub))
-        except GradingError as e:
-            failed.append({"submission_id": sub.id, "student": sub.student_name, "error": str(e)})
-    return {"graded": out, "failed": failed}
+class BatchRequest(BaseModel):
+    coursework_id: str
+    # which submissions to grade; omitted = every one that has no grade yet
+    submission_ids: list[str] | None = None
+
+
+@router.post("/batch", status_code=202)
+def grade_all(req: BatchRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Queue grading jobs (one per submission); poll GET /jobs/{job_id}."""
+    _key_or_404(db, req.coursework_id)
+    if existing := workqueue.active_group(db, "group", f"grade:{req.coursework_id}"):
+        return {"job_id": existing.id}
+    subs = db.query(Submission).filter_by(coursework_id=req.coursework_id)
+    if req.submission_ids is not None:
+        subs = subs.filter(Submission.id.in_(req.submission_ids))
+    else:
+        graded = select(Grade.submission_id)
+        subs = subs.filter(Submission.id.not_in(graded))
+    parent = Job(kind="group", ref=f"grade:{req.coursework_id}", label="grade", user_id=user.id, status="queued")
+    db.add(parent)
+    db.commit()
+    for sub in subs.order_by(Submission.student_name):
+        db.add(Job(kind="grade", ref=req.coursework_id, label=sub.student_name, user_id=user.id, group_id=parent.id,
+                   payload={"coursework_id": req.coursework_id, "submission_id": sub.id}))
+    parent.status = "done"  # the batch is finished once its children are
+    db.commit()
+    workqueue.notify()
+    return {"job_id": parent.id}
 
 
 @router.get("/assignment/{coursework_id}")

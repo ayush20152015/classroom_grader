@@ -264,48 +264,57 @@ async function tabGrade({ courseId, workId, show }) {
     };
   });
 
-  $("#sync").onclick = (ev) => busy(ev.currentTarget, "Fetching…", async () => {
-    let job = await api(`/courses/${courseId}/assignments/${workId}/sync`, { method: "POST" });
+  // Fetching and grading run as jobs in the server's queue: progress survives a page
+  // reload or a server restart, and leaving the page doesn't stop them.
+  const watch = async (jobId, verb) => {
     const prog = $("#progress");
-    while (job.status === "running") {
-      const n = job.total == null ? "Listing submissions…" : `Fetched ${job.done} of ${job.total}${job.reused ? ` (${job.reused} already up to date)` : ""}`;
-      prog.innerHTML = `<span class="spinner"></span> ${n}${job.current.length ? ` · downloading: ${esc(job.current.join(", "))}` : ""}
-        <br><span class="small">Big PDFs and photos can take a while. If it stops part-way, click Fetch again: it carries on where it left off.</span>`;
-      await new Promise((r) => setTimeout(r, 2000));
-      try { job = await api(`/sync-jobs/${job.id}`); }
-      catch (e) {
-        if (e.status === 404 || e.status >= 500 || e.status === undefined) {
-          await show("grade");
-          $("#progress").innerHTML = `<div class="notice warn">${esc(e.status === 404 ? e.message : "Lost contact with the server (it may be restarting).")} Click <b>Fetch from Classroom</b> again to continue.</div>`;
-          return;
-        }
-        throw e;
-      }
-    }
-    if (job.status === "failed") throw new Error(job.error);
-    toast(job.errors.length ? `Fetched ${job.done - job.errors.length} of ${job.total}; ${job.errors.length} failed` : `Fetched ${job.done} submission(s)`, job.errors.length > 0);
-    await show("grade");
-    if (job.errors.length) $("#progress").innerHTML = `<div class="notice bad">Couldn't fetch:<ul>${job.errors.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>Click Fetch again to retry; finished files are reused.</div>`;
-  }).catch((e) => toast(e.message, true));
-
-  const gradeMany = async (btn, list) => {
-    const prog = $("#progress");
-    let done = 0, failed = [];
     document.querySelectorAll("#sync, #grade-new, #grade-all").forEach((b) => (b.disabled = true));
-    for (const r of list) {
-      prog.innerHTML = `<span class="spinner"></span> Grading ${done + 1} of ${list.length}: ${esc(r.student)}… (free tier can pause for rate limits)`;
-      try { await api("/grades", { json: { coursework_id: workId, submission_id: r.submission_id } }); }
-      catch (e) { if (e.status === 401) return; failed.push(`${r.student}: ${e.message}`); }
-      done++;
+    sessionStorage.setItem(`job:${workId}`, JSON.stringify({ jobId, verb }));
+    let job;
+    for (;;) {
+      try { job = await api(`/jobs/${jobId}`); }
+      catch (e) {
+        if (e.status === 401) return;
+        prog.innerHTML = '<span class="spinner"></span> Reconnecting to the server…';
+        await new Promise((r) => setTimeout(r, 5000));
+        continue;
+      }
+      if (job.status !== "running") break;
+      const n = job.total == null ? "Getting the list of submissions…" : `${verb} ${job.done} of ${job.total}`;
+      prog.innerHTML = `<span class="spinner"></span> ${n}${job.current.length ? ` · now: ${esc(job.current.join(", "))}` : ""}
+        <button class="btn small" id="cancel-job" style="margin-left:.5rem">Stop</button>
+        <br><span class="small">This runs on the server: you can close this page and come back.</span>`;
+      $("#cancel-job").onclick = () => api(`/jobs/${jobId}/cancel`, { method: "POST" }).then(() => toast("Stopping…"));
+      await new Promise((r) => setTimeout(r, 2500));
     }
-    toast(failed.length ? `Graded ${done - failed.length}, ${failed.length} failed` : `Graded ${done}`, failed.length > 0);
+    sessionStorage.removeItem(`job:${workId}`);
+    const failed = job.failed || [];
+    if (job.status === "failed") toast(job.error || "Job failed", true);
+    else toast(failed.length ? `${verb} ${job.done - failed.length} of ${job.total}; ${failed.length} failed` : `${verb} ${job.done}`, failed.length > 0);
     await show("grade");
-    if (failed.length) $("#progress").innerHTML = `<div class="notice bad">Failed:<ul>${failed.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`;
+    if (failed.length) $("#progress").innerHTML = `<div class="notice bad">Failed:<ul>${failed.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>Run it again to retry only what's missing.</div>`;
   };
-  $("#grade-new").onclick = (ev) => gradeMany(ev.currentTarget, ungraded);
-  $("#grade-all").onclick = (ev) => {
-    if (confirm("Re-grade every submission? Manual score changes will be replaced.")) gradeMany(ev.currentTarget, rows);
+
+  $("#sync").onclick = async () => {
+    try {
+      const { job_id } = await api(`/courses/${courseId}/assignments/${workId}/sync`, { method: "POST" });
+      await watch(job_id, "Fetched");
+    } catch (e) { toast(e.message, true); }
   };
+  const gradeJob = async (ids) => {
+    try {
+      const { job_id } = await api("/grades/batch", { json: { coursework_id: workId, submission_ids: ids } });
+      await watch(job_id, "Graded");
+    } catch (e) { toast(e.message, true); }
+  };
+  $("#grade-new").onclick = () => gradeJob(null);
+  $("#grade-all").onclick = () => {
+    if (confirm("Re-grade every submission? Manual score changes will be replaced.")) gradeJob(rows.map((r) => r.submission_id));
+  };
+
+  // Pick up a job that was still running when the page was left.
+  const pending = JSON.parse(sessionStorage.getItem(`job:${workId}`) || "null");
+  if (pending) watch(pending.jobId, pending.verb);
 }
 
 /* ---------- tab 3: publish ---------- */

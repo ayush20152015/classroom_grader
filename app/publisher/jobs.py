@@ -1,29 +1,25 @@
-"""Service V job runner: one background worker, one job at a time.
+"""Service V: publishing runs as a "publish" job in the shared queue.
 
-A single worker matters: two browser jobs sharing one signed-in profile would
-fight over it. For a multi-machine setup swap this for RQ/Celery with a
-concurrency of 1 on the browser queue.
+The browser path needs the one signed-in Chrome profile, so run it where that
+profile lives (your own computer); the API path runs on any worker.
 """
 
-import queue
-import threading
+import tempfile
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from app import workqueue
+
 from app.auth.google import decrypt_credentials, fresh
-from app.config import get_settings
 from app.db import SessionLocal
-from app.models import Grade, PublishJob, Submission, User
+from app.models import Grade, Job, PublishJob, Submission, User
 from app.publisher.api_writer import publish_api
 from app.publisher.browser_writer import publish_browser
 from app.publisher.csv_export import write_csv
 from app.publisher.types import GradeToPublish, NeedsLogin
+from app.storage import store
 from app.submissions.classroom import ClassroomClient
-
-_queue: "queue.Queue[int]" = queue.Queue()
-_cancelled: set[int] = set()
-_started = False
-_lock = threading.Lock()
 
 
 def choose_method(coursework: dict) -> str:
@@ -43,37 +39,25 @@ def approved_grades(db: Session, coursework_id: str) -> tuple[list[GradeToPublis
     return ready, held
 
 
-def enqueue(job_id: int):
-    start_worker()
-    _queue.put(job_id)
+def enqueue(db: Session, job: PublishJob) -> Job:
+    return workqueue.enqueue(db, "publish", ref=job.coursework_id, label=f"publish {job.mode}",
+                             user_id=job.user_id, payload={"publish_job_id": job.id})
 
 
-def cancel(job_id: int):
-    _cancelled.add(job_id)
+def cancel(db: Session, job: PublishJob):
+    job.status = "cancelled" if job.status == "queued" else job.status
+    for q in db.query(Job).filter_by(kind="publish", ref=job.coursework_id).filter(Job.status.in_(workqueue.ACTIVE)):
+        if q.payload.get("publish_job_id") == job.id:
+            q.status = "cancelled"
+    db.commit()
 
 
-def start_worker():
-    global _started
-    with _lock:
-        if not _started:
-            threading.Thread(target=_loop, daemon=True, name="publisher").start()
-            _started = True
-
-
-def _loop():
-    while True:
-        job_id = _queue.get()
-        try:
-            run_job(job_id)
-        finally:
-            _queue.task_done()
-
-
-def run_job(job_id: int):
+def run_job(job_id: int, queue_job_id: int | None = None):
     db = SessionLocal()
     job = db.get(PublishJob, job_id)
     try:
-        if job_id in _cancelled:
+        cancelled = (lambda: workqueue.is_cancelled(queue_job_id)) if queue_job_id else (lambda: False)
+        if job.status == "cancelled" or cancelled():
             job.status = "cancelled"
             return
         job.status = "running"
@@ -85,8 +69,9 @@ def run_job(job_id: int):
         job.method = choose_method(cw)
 
         grades, held = approved_grades(db, job.coursework_id)
-        out_dir = get_settings().publish_output_dir / f"job_{job.id}"
-        job.csv_path = str(write_csv(grades, out_dir / "grades.csv"))  # backup on every run
+        out_dir = Path(tempfile.mkdtemp(prefix=f"publish_{job.id}_"))
+        csv_file = write_csv(grades, out_dir / "grades.csv")  # backup on every run
+        job.csv_path = store().put(f"publish/job_{job.id}/grades.csv", csv_file.read_bytes(), "text/csv")
         db.commit()
 
         dry = job.mode == "dry_run"
@@ -95,7 +80,7 @@ def run_job(job_id: int):
         else:
             results = publish_browser(
                 job.course_id, cw["title"], grades, dry, out_dir,
-                should_cancel=lambda: job_id in _cancelled,
+                should_cancel=cancelled,
             )
 
         job.results = [r.as_dict() for r in results] + [
@@ -103,7 +88,7 @@ def run_job(job_id: int):
              "detail": "not approved yet", "screenshot": ""}
             for n in held
         ]
-        job.status = "cancelled" if job_id in _cancelled else "done"
+        job.status = "cancelled" if cancelled() else "done"
     except NeedsLogin as e:
         job.status, job.error = "needs_login", str(e)
     except Exception as e:

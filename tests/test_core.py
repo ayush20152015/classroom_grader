@@ -283,5 +283,5 @@ def test_unknown_provider():
 
 def test_missing_page_gives_clear_error():
     from app.grading.grader import GradingError
-    with pytest.raises(GradingError, match="Sync the submissions again"):
+    with pytest.raises(GradingError, match="Fetch the submissions again"):
         grade(KEY, sub(file_paths=["/nonexistent/p.png"]), provider=FakeLLM())

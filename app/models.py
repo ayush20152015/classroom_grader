@@ -73,3 +73,26 @@ class PublishJob(Base):
     csv_path: Mapped[str] = mapped_column(String, default="")
     error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Job(Base):
+    """A unit of background work in the shared queue (see app/workqueue.py).
+
+    Any worker on any server can claim a queued job, so nothing lives only in
+    one process's memory. Batches are a parent row plus children with group_id.
+    """
+
+    __tablename__ = "jobs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String, index=True)  # sync | sync_one | grade | publish | group
+    ref: Mapped[str] = mapped_column(String, default="", index=True)  # coursework id, for de-duplication
+    label: Mapped[str] = mapped_column(String, default="")  # e.g. student name, shown in progress
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    group_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String, default="queued", index=True)
+    # queued | running | done | failed | cancelled
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(Text, default="")
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

@@ -68,16 +68,19 @@ def prepare(files: list[Path], dest_dir: Path) -> tuple[list[str], list[str]]:
     return ready, skipped
 
 
-def read_file(path: str) -> tuple[bytes, str]:
-    """(bytes, media type) of a prepared file, with a clear error if it's gone."""
-    p = Path(path)
-    if not p.exists():
+def read_file(key: str) -> tuple[bytes, str]:
+    """(bytes, media type) of a prepared file from storage, with a clear error if it's gone."""
+    from app.storage import FileMissing, store
+
+    try:
+        data = store().get(key)
+    except FileMissing:
         raise FileNotFoundError(
-            f"{p.name} is missing: files are temporary on free hosting. "
-            "Sync the submissions again (or re-upload the answer key) and retry."
+            f"{Path(key).name} is missing from storage. "
+            "Fetch the submissions again (or re-upload the answer key) and retry."
         )
-    media = PDF_TYPE if kind(p) == "pdf" else (mimetypes.guess_type(str(p))[0] or "image/png")
-    return p.read_bytes(), media
+    media = PDF_TYPE if kind(key) == "pdf" else (mimetypes.guess_type(key)[0] or "image/png")
+    return data, media
 
 
 def content_block(path: str) -> dict:

@@ -77,13 +77,36 @@ OAuth client before signing in through it.
 2. `GET /courses/871022945550/assignments`: pick an assignment.
 3. `POST .../answer-key`: rubric JSON, total marks, reference images/PDFs.
    Marks that don't add up → 422; vague criteria → warnings.
-4. `POST .../sync`: download the submissions.
-5. `POST /grades/batch`: grade everything. Clean grades are auto-approved.
+4. `POST .../sync` → `{job_id}`: fetches the submissions in the background; poll `GET /jobs/{job_id}`.
+5. `POST /grades/batch` → `{job_id}`: grades every ungraded submission (or the
+   `submission_ids` given) in the background. Clean grades are auto-approved.
 6. `GET /grades/review/{coursework_id}` → `POST /grades/{id}/approve` (optionally with a new score).
 7. Publishing: `POST /publish` with `mode: dry_run`, check `GET /publish/{job_id}`,
    then `mode: live`. Assignments created by this app use the Classroom API; others
    need the browser publisher on your own computer (`python scripts/classroom_login.py`
    once, and check the selectors in `app/publisher/browser_selectors.py`).
+
+## Stateless design and scaling
+
+Nothing important lives in one server's memory or disk:
+
+- **Jobs** (fetch one student, grade one student, publish) are rows in the `jobs`
+  table. Workers claim them with `SELECT … FOR UPDATE SKIP LOCKED`, so any number of
+  servers can share the queue. A job whose worker dies (no heartbeat for 10 min) is
+  put back in the queue, up to 3 attempts. Fetching again skips students already done.
+- **Files** (student pages, reference diagrams, CSVs) go to a private Supabase
+  Storage bucket when `STORAGE_BACKEND=supabase`, so any server can read them.
+- **Sign-in** is a signed cookie, valid on every server.
+
+Each web server runs `WORKER_THREADS` workers (2 by default). To scale web and
+workers separately, set `WORKER_THREADS=0` on the web service and run
+`python -m app.worker 4` as a worker service. Put the web service behind any load
+balancer (Render, Cloud Run and ECS do this for you) and scale it on CPU or
+requests; scale workers on the number of queued jobs. Grading speed is capped by
+the LLM's rate limit, so add workers only up to what your plan allows.
+
+The browser publisher is the exception: it needs the one signed-in Chrome
+profile, so run it on your own computer.
 
 ## Other hosts
 

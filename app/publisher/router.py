@@ -1,7 +1,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -9,6 +9,7 @@ from app.auth.router import current_user
 from app.db import get_db
 from app.models import PublishJob, User
 from app.publisher import jobs
+from app.storage import store
 
 router = APIRouter(prefix="/publish", tags=["publisher"])
 
@@ -32,7 +33,7 @@ def publish(req: PublishRequest, db: Session = Depends(get_db), user: User = Dep
     job = PublishJob(user_id=user.id, course_id=req.course_id, coursework_id=req.coursework_id, mode=req.mode)
     db.add(job)
     db.commit()
-    jobs.enqueue(job.id)
+    jobs.enqueue(db, job)
     return {"job_id": job.id}
 
 
@@ -62,11 +63,13 @@ def csv(job_id: int, db: Session = Depends(get_db), user: User = Depends(current
     job = _own_job(db, job_id, user)
     if not job.csv_path:
         raise HTTPException(404, "No CSV yet")
-    return FileResponse(job.csv_path, filename=f"grades_{job.coursework_id}.csv")
+    return Response(
+        store().get(job.csv_path), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="grades_{job.coursework_id}.csv"'},
+    )
 
 
 @router.post("/{job_id}/cancel")
 def cancel(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    _own_job(db, job_id, user)
-    jobs.cancel(job_id)
+    jobs.cancel(db, _own_job(db, job_id, user))
     return {"ok": True}

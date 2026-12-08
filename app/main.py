@@ -11,14 +11,19 @@ from app.answer_key.router import router as answer_key_router
 from app.auth.router import router as auth_router
 from app.config import get_settings
 from app.db import init_db
+from app.jobs_api import router as jobs_router
 from app.grading.router import router as grading_router
 from app.publisher.router import router as publisher_router
 from app.submissions.router import router as submissions_router
+from app.workqueue import start_workers
 
 
 @asynccontextmanager
 async def lifespan(_app):
     init_db()
+    import app.jobs_registry  # noqa: F401  (registers job handlers)
+
+    start_workers(get_settings().worker_threads)
     yield
 
 
@@ -30,6 +35,7 @@ app.include_router(submissions_router)  # Service I
 app.include_router(answer_key_router)   # Service II
 app.include_router(grading_router)      # Service IV
 app.include_router(publisher_router)    # Service V
+app.include_router(jobs_router)         # background job progress
 
 
 @app.get("/health")
