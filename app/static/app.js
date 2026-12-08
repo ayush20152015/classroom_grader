@@ -265,8 +265,19 @@ async function tabGrade({ courseId, workId, show }) {
   });
 
   $("#sync").onclick = (ev) => busy(ev.currentTarget, "Fetching…", async () => {
-    const res = await api(`/courses/${courseId}/assignments/${workId}/sync`, { method: "POST" });
-    toast(`Fetched ${res.synced} submission(s)`); await show("grade");
+    let job = await api(`/courses/${courseId}/assignments/${workId}/sync`, { method: "POST" });
+    const prog = $("#progress");
+    while (job.status === "running") {
+      const n = job.total == null ? "Listing submissions…" : `Fetched ${job.done} of ${job.total}`;
+      prog.innerHTML = `<span class="spinner"></span> ${n}${job.current.length ? ` · downloading: ${esc(job.current.join(", "))}` : ""}
+        <br><span class="small">Big PDFs and photos can take a few minutes. You can leave this page; it keeps going.</span>`;
+      await new Promise((r) => setTimeout(r, 2000));
+      job = await api(`/sync-jobs/${job.id}`);
+    }
+    if (job.status === "failed") throw new Error(job.error);
+    toast(job.errors.length ? `Fetched ${job.done - job.errors.length} of ${job.total}; ${job.errors.length} failed` : `Fetched ${job.done} submission(s)`, job.errors.length > 0);
+    await show("grade");
+    if (job.errors.length) $("#progress").innerHTML = `<div class="notice bad">Couldn't fetch:<ul>${job.errors.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>Click Fetch again to retry; finished files are reused.</div>`;
   }).catch((e) => toast(e.message, true));
 
   const gradeMany = async (btn, list) => {

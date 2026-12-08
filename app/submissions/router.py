@@ -1,12 +1,11 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.auth.router import current_user, google_credentials
-from app.config import get_settings
 from app.db import get_db
 from app.models import Submission
-from app.submissions import files as subfiles
-from app.submissions.classroom import ClassroomClient, drive_file_ids, map_status
+from app.submissions import sync_jobs
+from app.submissions.classroom import ClassroomClient
 
 router = APIRouter(tags=["submissions"])
 
@@ -30,34 +29,18 @@ def list_assignments(course_id: str, creds=Depends(google_credentials)):
     ]
 
 
-@router.post("/courses/{course_id}/assignments/{coursework_id}/sync")
-def sync_submissions(
-    course_id: str, coursework_id: str, creds=Depends(google_credentials), db: Session = Depends(get_db)
-):
-    """Fetch submissions + attachments from Classroom and prepare them for grading."""
-    client = ClassroomClient(creds)
-    names = client.students(course_id)
-    base = get_settings().storage_dir / "submissions" / coursework_id
-    synced = []
+@router.post("/courses/{course_id}/assignments/{coursework_id}/sync", status_code=202)
+def sync_submissions(course_id: str, coursework_id: str, creds=Depends(google_credentials)):
+    """Start fetching submissions + attachments in the background; poll /sync-jobs/{id}."""
+    return sync_jobs.start(creds, course_id, coursework_id)
 
-    for s in client.submissions(course_id, coursework_id):
-        status = map_status(s)
-        text = s.get("shortAnswerSubmission", {}).get("answer", "")
-        ready, skipped = [], []
-        if status != "no_response":
-            sub_dir = base / s["id"]
-            downloaded = [client.download(fid, sub_dir / "raw") for fid in drive_file_ids(s)]
-            ready, skipped = subfiles.prepare(downloaded, sub_dir / "pages")
 
-        row = db.get(Submission, s["id"]) or Submission(id=s["id"])
-        row.course_id, row.coursework_id = course_id, coursework_id
-        row.student_id, row.student_name = s["userId"], names.get(s["userId"], s["userId"])
-        row.status, row.text, row.file_paths, row.skipped_files = status, text, ready, skipped
-        db.add(row)
-        synced.append(row.id)
-
-    db.commit()
-    return {"synced": len(synced)}
+@router.get("/sync-jobs/{job_id}")
+def sync_status(job_id: str, _user=Depends(current_user)):
+    job = sync_jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "Sync job not found (the server may have restarted). Start it again.")
+    return job
 
 
 @router.get("/courses/{course_id}/assignments/{coursework_id}/submissions")

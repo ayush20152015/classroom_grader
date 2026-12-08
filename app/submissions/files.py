@@ -35,6 +35,9 @@ def prepare_image(src: Path, dest_dir: Path, name: str | None = None) -> Path:
     name = name or src.stem
     dest_dir.mkdir(parents=True, exist_ok=True)
     with Image.open(src) as im:
+        # JPEG: decode at reduced scale straight away, so a 50 MP phone photo
+        # never sits in memory at full size.
+        im.draft("RGB", (MAX_SIDE, MAX_SIDE))
         im = ImageOps.exif_transpose(im)
         im.thumbnail((MAX_SIDE, MAX_SIDE))
         if im.mode in ("RGBA", "LA", "P"):
@@ -42,6 +45,8 @@ def prepare_image(src: Path, dest_dir: Path, name: str | None = None) -> Path:
             im.save(out, "PNG", optimize=True)
         else:
             out = dest_dir / f"{name}.jpg"
+            if out.exists() and out.stat().st_mtime >= src.stat().st_mtime:
+                return out
             im.convert("RGB").save(out, "JPEG", quality=85)
     return out
 
@@ -54,7 +59,7 @@ def prepare(files: list[Path], dest_dir: Path) -> tuple[list[str], list[str]]:
         if k == "image":
             try:
                 ready.append(str(prepare_image(f, dest_dir, f"{i:02d}_{f.stem}")))
-            except OSError:
+            except (OSError, Image.DecompressionBombError):
                 skipped.append(f.name)
         elif k == "pdf" and f.stat().st_size <= MAX_PDF_BYTES:
             ready.append(str(f))
