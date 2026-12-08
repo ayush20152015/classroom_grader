@@ -29,6 +29,206 @@ Both get the same prompt and output schema; the rubric checks run in code either
 | IV Grading | `app/grading` | Rubric-bound LLM grading (Gemini or Claude), review queue, normalisation |
 | V Grade publisher | `app/publisher` | Draft grades to Classroom: API or Playwright, CSV backup |
 
+## High-level design (HLD)
+
+### Architecture
+
+```mermaid
+flowchart LR
+    T(["👩‍🏫 Teacher<br/>browser"])
+
+    subgraph Render["Render: Docker web service (stateless, scalable)"]
+        UI["Web app<br/>app/static (HTML/CSS/JS)"]
+        API["FastAPI<br/>REST API"]
+        subgraph SVC["Services"]
+            S3["III Auth<br/>Google OAuth + allow-list"]
+            S1["I Student response<br/>fetch + prepare pages"]
+            S2["II Answer key<br/>rubric + reference files"]
+            S4["IV Grading<br/>rubric-bound LLM"]
+            S5["V Publisher<br/>draft grades / CSV"]
+        end
+        W["Worker pool<br/>app/workqueue"]
+    end
+
+    subgraph Supabase["Supabase (free tier)"]
+        PG[("Postgres<br/>users · answer keys · submissions<br/>grades · jobs queue")]
+        ST[("Storage bucket<br/>pages · diagrams · CSVs")]
+    end
+
+    subgraph Google["Google"]
+        OA["OAuth 2.0"]
+        CR["Classroom API"]
+        DR["Drive API"]
+        GM["Gemini / Gemma<br/>(free tier)"]
+    end
+
+    CL["Claude API<br/>(optional, paid)"]
+
+    T --> UI --> API
+    API --> S3 & S1 & S2 & S4 & S5
+    S3 <--> OA
+    S1 & S4 & S5 -- "enqueue jobs" --> PG
+    W -- "claim: FOR UPDATE SKIP LOCKED" --> PG
+    W --> CR & DR
+    W --> GM
+    W -.-> CL
+    W & S2 --> ST
+```
+
+The web tier keeps no state of its own: sessions are signed cookies, work lives in
+the Postgres `jobs` table, and files live in the storage bucket. Any number of web
+servers and workers can run behind a load balancer.
+
+### Grading flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor T as Teacher
+    participant UI as Web app
+    participant API as FastAPI
+    participant Q as Jobs table (Postgres)
+    participant W as Worker
+    participant G as Classroom + Drive
+    participant S as Storage
+    participant L as LLM (Gemini → Gemma)
+
+    T->>UI: Save answer key (rubric, marks, reference pages)
+    UI->>API: POST /answer-key
+    API->>API: validate rubric (marks add up, vague criteria warned)
+    API->>S: store reference pages
+
+    T->>UI: Fetch from Classroom
+    UI->>API: POST /sync
+    API->>Q: 1 "sync" job → 1 "sync_one" job per student
+    loop each student (2 workers per server)
+        W->>Q: claim job
+        W->>G: download attachments (streamed)
+        W->>W: fix rotation, shrink photos
+        W->>S: store pages
+        W->>Q: save submission, mark done
+    end
+
+    T->>UI: Grade new
+    UI->>API: POST /grades/batch
+    API->>Q: 1 "grade" job per ungraded submission
+    loop each submission
+        W->>L: rubric + reference + student pages
+        alt quota left on this model
+            L-->>W: marks per criterion + evidence (JSON)
+            W->>W: enforce rubric, clamp marks, flag doubts
+            W->>Q: save grade (auto-approve if clean)
+        else daily quota used up
+            W->>L: next free model (Flash → Gemma)
+            Note over W,Q: all models out → jobs wait until the reset
+        end
+    end
+    UI->>API: poll GET /jobs/{id}
+
+    T->>UI: Review flagged grades, approve or override
+    T->>UI: Publish (dry run, then live)
+    W->>G: draft grades (API) or CSV for manual entry
+```
+
+### Components
+
+| Layer | Component | Responsibility |
+|---|---|---|
+| Client | `app/static` | Single-page app (hash routing, no build step): classes → assignment → answer key / grading / publish |
+| API | `app/main.py` + routers | REST endpoints, OAuth session, static files |
+| Auth (III) | `app/auth` | OAuth with PKCE, Fernet-encrypted Google tokens, email allow-list |
+| Submissions (I) | `app/submissions` | Classroom/Drive client, page preparation (EXIF rotation, resize, PDFs as-is) |
+| Answer key (II) | `app/answer_key` | Rubric validation, reference diagrams |
+| Grading (IV) | `app/grading` | Prompt, providers (Gemini with model rotation, Claude), rubric enforcement, review reasons, min–max normalisation |
+| Publisher (V) | `app/publisher` | Classroom API draft grades, Playwright browser path, CSV export |
+| Queue | `app/workqueue.py`, `app/jobs_registry.py` | Postgres job queue, worker threads, heartbeats, retries, deferral on quota |
+| Storage | `app/storage.py` | Local disk or Supabase Storage behind one interface |
+| Data | `app/models.py` | `users`, `answer_keys`, `submissions`, `grades`, `publish_jobs`, `jobs` |
+
+### Data model
+
+```mermaid
+erDiagram
+    USER ||--o{ JOB : starts
+    USER ||--o{ PUBLISH_JOB : runs
+    ANSWER_KEY ||--o{ GRADE : "graded against"
+    SUBMISSION ||--o| GRADE : has
+    JOB ||--o{ JOB : "group → children"
+
+    USER {
+        int id
+        string email
+        text encrypted_token
+    }
+    ANSWER_KEY {
+        int id
+        string coursework_id
+        json rubric
+        float total_marks
+        float min_marks
+        json diagram_paths
+        json warnings
+    }
+    SUBMISSION {
+        string id
+        string coursework_id
+        string student_name
+        string status
+        text text
+        json file_paths
+        json skipped_files
+    }
+    GRADE {
+        int id
+        string submission_id
+        float score
+        float normalized
+        json breakdown
+        bool needs_review
+        bool approved
+        string model
+    }
+    JOB {
+        int id
+        string kind
+        string ref
+        json payload
+        string status
+        int attempts
+        datetime heartbeat_at
+        datetime run_after
+        int group_id
+    }
+    PUBLISH_JOB {
+        int id
+        string mode
+        string method
+        string status
+        json results
+        string csv_path
+    }
+```
+
+### Key design decisions
+
+| Decision | Why |
+|---|---|
+| LLM reads the pages directly, no OCR | Handwriting and diagrams survive; one less model to host |
+| Rubric is binding, enforced in code | The model can't invent, drop or overpay criteria; anything it had to interpret is flagged |
+| Diagrams judged on meaning | A correct diagram drawn differently still earns the marks |
+| Clean grades auto-approved, doubtful ones queued for the teacher | The teacher only reviews what needs a human |
+| Postgres as the job queue | No extra service (Redis/SQS) on the free tier; `SKIP LOCKED` lets many workers share it |
+| One job per student | Big classes survive restarts; a re-run skips finished students |
+| Pause on quota, rotate free models | Stays free; never marks a student failed because of a rate limit |
+| Draft grades only, never "Return" | The teacher stays in control of what students see |
+
+### Non-functional requirements
+
+- **Scalability:** stateless web tier; scale web on traffic and workers on queue length (`WORKER_THREADS=0` on web, `python -m app.worker` for workers). Grading throughput is capped by the LLM quota.
+- **Reliability:** heartbeats every 30 s; a job without one for 10 min goes back in the queue (up to 3 attempts); per-file download failures don't sink a submission.
+- **Security and privacy:** Google tokens encrypted at rest; allow-listed sign-in; private storage bucket; HTTPS-only cookies in production; text inside student files is never treated as instructions.
+- **Cost:** Render free plan, Supabase free Postgres and Storage, Gemini free tier. Claude is optional.
+
 ## Google setup (free, no billing)
 
 In a Google Cloud project: enable the **Classroom API** and **Drive API**,

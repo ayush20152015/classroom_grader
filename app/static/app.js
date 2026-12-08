@@ -7,6 +7,21 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n) => (n == null ? "–" : Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 }));
 
+// A stable hue per name, so each class/student keeps the same colour.
+const hue = (str) => [...String(str)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+const initials = (name) => String(name || "?").replace(/\(.*?\)/g, "").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+const avatar = (name, cls = "") => `<span class="avatar ${cls}" style="--h:${hue(name)}">${esc(initials(name))}</span>`;
+// "Asha Rao 4-Yr B.Tech.: Electronics Engg.,IIT(BHU)" → name + programme
+function splitName(full) {
+  const m = String(full || "").match(/^(.*?)\s+(\d+-Yr\b.*)$/);
+  return m ? [m[1], m[2]] : [String(full || ""), ""];
+}
+const who = (full) => {
+  const [nm, sub] = splitName(full);
+  return `<div class="who">${avatar(nm)}<div style="min-width:0"><div class="nm">${esc(nm)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</div></div>`;
+};
+const empty = (art, title, text) => `<div class="empty"><div class="art">${art}</div><h3>${esc(title)}</h3><p>${text}</p></div>`;
+
 class HttpError extends Error {
   constructor(status, detail) {
     super(typeof detail === "string" ? detail : detail?.errors?.join("; ") || JSON.stringify(detail));
@@ -54,16 +69,40 @@ function showLogin() {
   $("#account").innerHTML = ""; crumbs([]);
   $("#view").innerHTML = `
     <div class="card login">
-      <h1>Classroom Grader</h1>
-      <p class="muted">Grade Google Classroom submissions against your rubric.</p>
-      <p><a class="btn primary" href="/auth/login">Sign in with Google</a></p>
-      <p class="small muted">Only accounts on the app's allow-list can sign in.</p>
+      <section class="hero">
+        <div>
+          <div class="eyebrow">For teachers on Google Classroom</div>
+          <h1>Grade a whole class against your rubric.</h1>
+          <p>Handwritten pages, PDFs and diagrams are read and marked criterion by criterion. You review, approve and publish.</p>
+        </div>
+        <div class="sheet" aria-hidden="true">
+          <div class="stamp">18</div>
+          <div class="ln"></div><div class="ln s"></div><div class="ln"></div>
+          <span class="tick">✓ KVL loop 1 · 2/2</span>
+          <div class="ln s"></div>
+          <span class="tick">✓ Laplace form · 2/2</span>
+        </div>
+      </section>
+      <section class="form">
+        <h2>Welcome back</h2>
+        <p class="muted" style="margin:0">Sign in with the Google account you teach with.</p>
+        <a class="btn google" href="/auth/login">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+          Continue with Google
+        </a>
+        <ul class="features">
+          <li>Marks only what your rubric says, with evidence for every mark</li>
+          <li>Unclear answers are flagged for you, never guessed</li>
+          <li>Grades go back to Classroom as drafts, or as a CSV</li>
+        </ul>
+        <p class="small muted" style="margin:0">Only accounts on this app's allow-list can sign in.</p>
+      </section>
     </div>`;
 }
 
 async function loadAccount() {
   const me = await api("/auth/me");
-  $("#account").innerHTML = `<span class="email">${esc(me.email)}</span><button class="btn small" id="logout">Sign out</button>`;
+  $("#account").innerHTML = `${avatar(me.email)}<span class="email">${esc(me.email)}</span><button class="btn small ghost" id="logout">Sign out</button>`;
   $("#logout").onclick = async () => { await api("/auth/logout", { method: "POST" }); cache.courses = null; cache.assignments = {}; showLogin(); };
 }
 
@@ -72,10 +111,15 @@ async function pageCourses() {
   crumbs([{ label: "Classes" }]);
   const list = await courses();
   $("#view").innerHTML = `
-    <div class="page-head"><div><h1>Your classes</h1><p class="muted">Classes where you're a teacher.</p></div></div>
+    <div class="page-head"><div><div class="eyebrow">Your classes</div><h1>Good to see you.</h1>
+      <p class="muted" style="margin:0">Pick a class to set its answer key, grade submissions and send marks back.</p></div></div>
     ${list.length ? `<div class="grid">${list.map((c) => `
-      <a class="card tile" href="#/c/${esc(c.id)}"><div class="title">${esc(c.name)}</div><div class="small muted">ID ${esc(c.id)}</div></a>`).join("")}</div>`
-      : `<div class="card muted">No classes found where this account is a teacher.</div>`}`;
+      <a class="card tile" style="--h:${hue(c.name)}" href="#/c/${esc(c.id)}">
+        ${avatar(c.name)}
+        <div class="title">${esc(c.name)}</div>
+        <div class="meta"><span>ID ${esc(c.id)}</span><span class="go">Open →</span></div>
+      </a>`).join("")}</div>`
+      : `<div class="card">${empty("🏫", "No classes yet", "This Google account isn't a teacher in any Classroom class. Sign in with the account you teach with.")}</div>`}`;
 }
 
 async function pageAssignments(courseId) {
@@ -83,13 +127,16 @@ async function pageAssignments(courseId) {
   crumbs([{ label: "Classes", href: "#/" }, { label: course?.name ?? courseId }]);
   const list = await assignments(courseId);
   $("#view").innerHTML = `
-    <div class="page-head"><div><h1>${esc(course?.name ?? "Class")}</h1><p class="muted">${list.length} assignment${list.length === 1 ? "" : "s"}</p></div></div>
-    <div class="card">${list.length ? `
-      <table><thead><tr><th>Assignment</th><th>Max points</th><th class="hide-sm">Grades go back via</th></tr></thead><tbody>
+    <div class="page-head"><div><div class="eyebrow">Class</div><h1>${esc(course?.name ?? "Class")}</h1>
+      <p class="muted" style="margin:0">${list.length} assignment${list.length === 1 ? "" : "s"}</p></div></div>
+    <div class="card">${list.length ? `<div class="table-wrap">
+      <table><thead><tr><th>Assignment</th><th>Points</th><th class="hide-sm">Grades go back via</th><th></th></tr></thead><tbody>
       ${list.map((a) => `<tr class="clickable" data-href="#/c/${esc(courseId)}/a/${esc(a.id)}">
-        <td>${esc(a.title)}</td><td>${fmt(a.max_points)}</td>
-        <td class="hide-sm">${a.app_created ? '<span class="pill ok">Classroom API</span>' : '<span class="pill info">CSV / browser</span>'}</td></tr>`).join("")}
-      </tbody></table>` : '<p class="muted">No assignments in this class yet.</p>'}</div>`;
+        <td><div class="who"><span class="avatar" style="--h:${hue(a.title)};border-radius:10px">${esc(initials(a.title))}</span><span class="nm">${esc(a.title)}</span></div></td>
+        <td>${fmt(a.max_points)}</td>
+        <td class="hide-sm">${a.app_created ? '<span class="pill ok">Classroom API</span>' : '<span class="pill info">CSV export</span>'}</td>
+        <td style="text-align:right"><span class="chev">›</span></td></tr>`).join("")}
+      </tbody></table></div>` : empty("📄", "No assignments yet", "Create an assignment in Google Classroom and it will show up here.")}</div>`;
   document.querySelectorAll("tr[data-href]").forEach((tr) => (tr.onclick = () => (location.hash = tr.dataset.href)));
 }
 
@@ -98,18 +145,18 @@ async function pageAssignment(courseId, workId, tab = "key") {
   const work = (await assignments(courseId)).find((a) => a.id === workId);
   crumbs([{ label: "Classes", href: "#/" }, { label: course?.name ?? courseId, href: `#/c/${courseId}` }, { label: work?.title ?? workId }]);
   $("#view").innerHTML = `
-    <div class="page-head"><div><h1>${esc(work?.title ?? "Assignment")}</h1>
-      <p class="muted">${work?.max_points ? `Out of ${fmt(work.max_points)} points · ` : ""}${work?.app_created ? "Created by this app" : "Created in Classroom"}</p></div></div>
-    <div class="tabs">
-      <button data-tab="key">1. Answer key</button>
-      <button data-tab="grade">2. Submissions &amp; grades</button>
-      <button data-tab="publish">3. Publish</button>
+    <div class="page-head"><div><div class="eyebrow">${esc(course?.name ?? "Assignment")}</div><h1>${esc(work?.title ?? "Assignment")}</h1>
+      <p class="muted" style="margin:0">${work?.max_points ? `Out of ${fmt(work.max_points)} points · ` : ""}${work?.app_created ? "Created by this app" : "Created in Classroom"}</p></div></div>
+    <div class="tabs" role="tablist">
+      <button data-tab="key" role="tab"><span class="step">1</span>Answer key</button>
+      <button data-tab="grade" role="tab"><span class="step">2</span>Grade<span class="lbl-long">&nbsp;submissions</span></button>
+      <button data-tab="publish" role="tab"><span class="step">3</span>Publish</button>
     </div>
     <div id="tab"></div>`;
   const show = async (name) => {
     document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
     history.replaceState(null, "", `#/c/${courseId}/a/${workId}/${name}`);
-    $("#tab").innerHTML = '<p class="muted"><span class="spinner"></span> Loading…</p>';
+    $("#tab").innerHTML = '<div class="card"><div class="skeleton w60"></div><div class="skeleton w80"></div><div class="skeleton"></div></div>';
     const ctx = { courseId, workId, work, show };
     try {
       if (name === "key") await tabKey(ctx);
@@ -133,11 +180,11 @@ async function tabKey({ courseId, workId, work, show }) {
     <form id="key-form" class="card">
       <div class="field"><label>Question</label><textarea name="question" placeholder="What did you ask the students?">${esc(key?.question)}</textarea></div>
       <div class="field"><label>Reference answer (optional)</label><textarea name="reference_answer" placeholder="A model answer helps the grader understand your rubric.">${esc(key?.reference_answer)}</textarea></div>
-      <h2>Rubric</h2>
-      <table class="rubric"><thead><tr><th>Criterion (what earns the marks)</th><th>Marks</th><th class="hide-sm">Diagram?</th><th></th></tr></thead>
-        <tbody id="rubric-rows"></tbody></table>
-      <div class="btn-row" style="margin:.6rem 0 1rem"><button type="button" class="btn small" id="add-row">+ Add criterion</button>
-        <span class="small muted">Rubric total: <b id="rubric-sum">0</b></span></div>
+      <div class="section-title"><h2>Rubric</h2><span class="rubric-total" id="rubric-total">Total <b id="rubric-sum">0</b></span></div>
+      <p class="hint" style="margin:0 0 .6rem">One row per thing that earns marks. Be specific: the grader only awards what's written here.</p>
+      <div class="table-wrap"><table class="rubric"><thead><tr><th></th><th>Criterion</th><th>Marks</th><th class="hide-sm">Diagram</th><th></th></tr></thead>
+        <tbody id="rubric-rows"></tbody></table></div>
+      <div class="btn-row" style="margin:.5rem 0 1.5rem"><button type="button" class="btn small" id="add-row">+ Add criterion</button></div>
       <div class="row">
         <div class="field"><label>Total marks</label><input type="number" step="any" min="0" name="total_marks" value="${esc(key?.total_marks ?? work?.max_points ?? "")}" required></div>
         <div class="field"><label>Minimum marks (for normalising, usually 0)</label><input type="number" step="any" min="0" name="min_marks" value="${esc(key?.min_marks ?? 0)}"></div>
@@ -149,16 +196,24 @@ async function tabKey({ courseId, workId, work, show }) {
   const tbody = $("#rubric-rows");
   const addRow = (r = {}) => {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td><input type="text" class="crit" placeholder="e.g. States Newton's second law with the formula F = ma" value="${esc(r.criterion)}"></td>
+    tr.innerHTML = `<td class="idx"></td><td><input type="text" class="crit" placeholder="e.g. States Newton's second law with the formula F = ma" value="${esc(r.criterion)}"></td>
       <td><input type="number" step="any" min="0" class="num marks" value="${esc(r.marks)}"></td>
       <td class="hide-sm"><input type="checkbox" class="diag" ${r.is_diagram ? "checked" : ""}></td>
       <td><button type="button" class="btn small danger" title="Remove">✕</button></td>`;
     tr.querySelector("button").onclick = () => { tr.remove(); sum(); };
+    tr.querySelector(".crit").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); addRow(); tbody.lastElementChild.querySelector(".crit").focus(); } };
     tr.querySelector(".marks").oninput = sum;
     tbody.appendChild(tr);
   };
-  const sum = () => { $("#rubric-sum").textContent = fmt([...tbody.querySelectorAll(".marks")].reduce((a, i) => a + (parseFloat(i.value) || 0), 0)); };
+  const sum = () => {
+    const total = [...tbody.querySelectorAll(".marks")].reduce((a, i) => a + (parseFloat(i.value) || 0), 0);
+    const target = parseFloat($("#key-form").elements.total_marks.value);
+    $("#rubric-sum").textContent = Number.isFinite(target) ? `${fmt(total)} / ${fmt(target)}` : fmt(total);
+    $("#rubric-total").className = "rubric-total" + (Number.isFinite(target) && total ? (Math.abs(total - target) < 1e-9 ? " match" : " off") : "");
+    tbody.querySelectorAll("tr").forEach((tr, i) => (tr.firstElementChild.textContent = i + 1));
+  };
   rows.forEach(addRow); sum();
+  $("#key-form").elements.total_marks.oninput = sum;
   $("#add-row").onclick = () => addRow();
 
   $("#key-form").onsubmit = async (ev) => {
@@ -191,9 +246,11 @@ async function tabKey({ courseId, workId, work, show }) {
 const STATUS = { turned_in: '<span class="pill ok">Turned in</span>', late: '<span class="pill warn">Late</span>', no_response: '<span class="pill bad">No response</span>' };
 
 function gradeCell(r) {
-  if (r.score == null) return '<span class="muted">Not graded</span>';
-  const flag = r.approved ? '<span class="pill ok">Approved</span>' : '<span class="pill warn">Needs review</span>';
-  return `<b>${fmt(r.score)}</b> / ${fmt(r.max)} ${flag}`;
+  if (r.score == null) return '<span class="muted small">Not graded</span>';
+  const pct = r.max ? Math.max(0, Math.min(100, (r.score / r.max) * 100)) : 0;
+  const flag = r.approved ? '<span class="pill ok">Approved</span>' : '<span class="pill warn">Review</span>';
+  return `<div class="score"><span class="val">${fmt(r.score)}<small> / ${fmt(r.max)}</small></span>
+    <span class="bar ${pct < 40 ? "low" : ""} hide-sm"><i style="width:${pct}%"></i></span>${flag}</div>`;
 }
 
 function detailHtml(r) {
@@ -201,16 +258,19 @@ function detailHtml(r) {
   return `<div class="detail">
     ${r.review_reasons?.length ? `<div class="notice warn">Why it needs review:<ul>${r.review_reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
     ${r.breakdown.map((c) => `<div class="crit">
-      <div><b>${esc(c.criterion_id)}</b> · ${fmt(c.awarded)} marks
+      <div class="mk">${fmt(c.awarded)}</div>
+      <div class="head"><b>${esc(c.criterion_id)}</b>
         <span class="pill ${c.match === "equivalent" ? "ok" : c.match === "partial" ? "warn" : "bad"}">${esc(c.match.replace("_", " "))}</span>
         ${c.source === "interpreted" ? '<span class="pill info">interpreted</span>' : ""}</div>
       <div>${esc(c.reason)}</div>
-      ${c.evidence ? `<div class="evidence small">“${esc(c.evidence)}”</div>` : ""}</div>`).join("")}
-    ${r.model ? `<p class="small muted">Graded by ${esc(r.model)}</p>` : ""}
-    <div class="btn-row" style="margin-top:.75rem">
-      <label style="margin:0">Score</label>
-      <input type="number" step="any" min="0" max="${esc(r.max)}" value="${esc(r.score)}" class="override" style="width:100px">
+      ${c.evidence ? `<div class="evidence small">“${esc(c.evidence)}”</div>` : "<div></div>"}</div>`).join("")}
+    <div class="approve-bar">
+      <label for="ov-${esc(r.submission_id)}">Final score</label>
+      <input id="ov-${esc(r.submission_id)}" type="number" step="any" min="0" max="${esc(r.max)}" value="${esc(r.score)}" class="override">
+      <span class="muted small">of ${fmt(r.max)}</span>
       <button class="btn small primary approve">${r.approved ? "Update score" : "Approve"}</button>
+      <span class="spacer"></span>
+      ${r.model ? `<span class="small muted">Graded by ${esc(r.model)}</span>` : ""}
     </div></div>`;
 }
 
@@ -224,13 +284,13 @@ async function tabGrade({ courseId, workId, show }) {
   const ungraded = rows.filter((r) => r.score == null);
 
   $("#tab").innerHTML = `
-    ${key ? "" : '<div class="notice warn">Save an answer key first (tab 1). Grading needs it.</div>'}
+    ${key ? "" : '<div class="notice warn">Save an answer key first (step 1). Grading needs it.</div>'}
     <div class="card">
-      <div class="btn-row" style="justify-content:space-between">
+      <div class="toolbar">
         <div class="stats">
           <div class="stat"><div class="n">${rows.length}</div><div class="l">Submissions</div></div>
-          <div class="stat"><div class="n">${graded.length}</div><div class="l">Graded</div></div>
-          <div class="stat"><div class="n">${review.length}</div><div class="l">Need review</div></div>
+          <div class="stat accent"><div class="n">${graded.length}</div><div class="l">Graded</div></div>
+          <div class="stat ${review.length ? "warn" : ""}"><div class="n">${review.length}</div><div class="l">To review</div></div>
           <div class="stat"><div class="n">${avg == null ? "–" : fmt(avg)}</div><div class="l">Average</div></div>
         </div>
         <div class="btn-row">
@@ -239,21 +299,22 @@ async function tabGrade({ courseId, workId, show }) {
           <button class="btn" id="grade-all" ${key && rows.length ? "" : "disabled"}>Re-grade all</button>
         </div>
       </div>
-      <div id="progress" class="small muted"></div>
+      <div id="progress"></div>
     </div>
-    <div class="card">${rows.length ? `
-      <table><thead><tr><th>Student</th><th>Status</th><th class="hide-sm">Files</th><th>Grade</th></tr></thead><tbody id="rows">
-      ${rows.map((r, i) => `<tr class="clickable" data-i="${i}"><td>${esc(r.student)}</td><td>${STATUS[r.status] ?? esc(r.status)}</td>
+    <div class="card">${rows.length ? `<div class="table-wrap">
+      <table><thead><tr><th>Student</th><th class="hide-sm">Status</th><th class="hide-sm">Files</th><th>Grade</th><th></th></tr></thead><tbody id="rows">
+      ${rows.map((r, i) => `<tr class="clickable" data-i="${i}"><td>${who(r.student)}</td><td class="hide-sm">${STATUS[r.status] ?? esc(r.status)}</td>
         <td class="hide-sm">${r.files}${r.skipped_files?.length ? ` <span class="pill warn" title="${esc(r.skipped_files.join(", "))}">${r.skipped_files.length} unreadable</span>` : ""}</td>
-        <td>${gradeCell(r)}</td></tr>
-        <tr class="detail-row" data-for="${i}" hidden><td colspan="4"></td></tr>`).join("")}
-      </tbody></table>` : '<p class="muted">No submissions yet. Click <b>Fetch from Classroom</b>.</p>'}</div>`;
+        <td>${gradeCell(r)}</td><td style="text-align:right"><span class="chev">›</span></td></tr>
+        <tr class="detail-row" data-for="${i}" hidden><td colspan="5"></td></tr>`).join("")}
+      </tbody></table></div>` : empty("📥", "No submissions yet", "Click <b>Fetch from Classroom</b> to bring in your students' work.")}</div>`;
 
   document.querySelectorAll("tr.clickable[data-i]").forEach((tr) => {
     tr.onclick = () => {
       const r = rows[tr.dataset.i];
       const d = $(`tr[data-for="${tr.dataset.i}"]`);
       d.hidden = !d.hidden;
+      tr.classList.toggle("open", !d.hidden);
       if (d.hidden) return;
       d.firstElementChild.innerHTML = detailHtml(r);
       const btn = d.querySelector(".approve");
@@ -333,12 +394,16 @@ async function tabPublish({ courseId, workId, work }) {
   $("#tab").innerHTML = `
     <div class="card">
       <h2>Send grades to Classroom</h2>
-      <p>${approved} approved grade(s) ready${pending ? `, <span class="pill warn">${pending} still need review</span> (they'll be skipped)` : ""}.</p>
+      <div class="stats" style="margin-bottom:1.1rem">
+        <div class="stat accent"><div class="n">${approved}</div><div class="l">Ready to send</div></div>
+        <div class="stat ${pending ? "warn" : ""}"><div class="n">${pending}</div><div class="l">Still to review</div></div>
+      </div>
+      ${pending ? `<p class="small muted">Grades still waiting for your review are skipped.</p>` : ""}
       ${work?.app_created
         ? '<p class="small muted">This assignment was created by the app, so grades go in through the Classroom API as <b>drafts</b>. You still return them to students in Classroom.</p>'
         : '<div class="notice warn">This assignment was created in Classroom, so Google doesn\'t let the app write its grades. Download the CSV below and enter the grades in Classroom, or run the browser publisher on your own computer (see README).</div>'}
       <div class="btn-row">
-        <button class="btn" id="dry">Dry run (check only)</button>
+        <button class="btn" id="dry">Check first (dry run)</button>
         <button class="btn primary" id="live" ${work?.app_created ? "" : "disabled"}>Publish drafts</button>
       </div>
       <div id="job" style="margin-top:1rem"></div>
@@ -352,7 +417,7 @@ async function tabPublish({ courseId, workId, work }) {
         let job;
         for (;;) {
           job = await api(`/publish/${job_id}`);
-          $("#job").innerHTML = `<span class="spinner"></span> ${esc(job.status)}…`;
+          $("#job").innerHTML = `<div id="progress"><span class="spinner"></span> ${job.status === "queued" ? "Waiting for a worker…" : "Working…"}</div>`;
           if (!["queued", "running"].includes(job.status)) break;
           await new Promise((r) => setTimeout(r, 1500));
         }
@@ -368,11 +433,12 @@ function renderJob(job) {
   const badge = { ok: "ok", would_write: "info", skipped: "warn", mismatch: "bad", failed: "bad" };
   $("#job").innerHTML = `
     ${job.status === "done" ? "" : `<div class="notice bad">${esc(job.status)}${job.error ? `: ${esc(job.error)}` : ""}</div>`}
+    ${job.status === "done" ? `<div class="notice ok">${job.mode === "live" ? "Draft grades written to Classroom. Return them to students from Classroom." : "Check finished. Nothing was written to Classroom."}</div>` : ""}
     ${job.csv_url ? `<p><a class="btn small" href="${esc(job.csv_url)}">⬇ Download grades CSV</a></p>` : ""}
-    ${job.results?.length ? `<table><thead><tr><th>Student</th><th>Score</th><th>Result</th></tr></thead><tbody>
-      ${job.results.map((r) => `<tr><td>${esc(r.student)}</td><td>${fmt(r.score)}</td>
+    ${job.results?.length ? `<div class="table-wrap"><table><thead><tr><th>Student</th><th>Score</th><th>Result</th></tr></thead><tbody>
+      ${job.results.map((r) => `<tr><td>${who(r.student)}</td><td><span class="score"><span class="val">${fmt(r.score)}</span></span></td>
         <td><span class="pill ${badge[r.result] ?? "info"}">${esc(r.result.replace("_", " "))}</span> <span class="small muted">${esc(r.detail)}</span></td></tr>`).join("")}
-      </tbody></table>` : ""}`;
+      </tbody></table></div>` : ""}`;
 }
 
 /* ---------- router ---------- */
