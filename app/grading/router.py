@@ -78,6 +78,20 @@ def grade_all(req: BatchRequest, db: Session = Depends(get_db)):
     return {"graded": out, "failed": failed}
 
 
+@router.get("/assignment/{coursework_id}")
+def assignment_grades(coursework_id: str, db: Session = Depends(get_db)):
+    """Every synced submission for an assignment, with its grade if it has one."""
+    subs = db.query(Submission).filter_by(coursework_id=coursework_id).order_by(Submission.student_name).all()
+    grades = {g.submission_id: g for g in db.query(Grade).filter(Grade.submission_id.in_([s.id for s in subs]))}
+    out = []
+    for s in subs:
+        g = grades.get(s.id)
+        row = _serialize(g, s) if g else {"submission_id": s.id, "student": s.student_name, "score": None}
+        row.update(status=s.status, files=len(s.file_paths), skipped_files=s.skipped_files)
+        out.append(row)
+    return out
+
+
 @router.get("/review/{coursework_id}")
 def review_queue(coursework_id: str, db: Session = Depends(get_db)):
     rows = (

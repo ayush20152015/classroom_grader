@@ -53,12 +53,21 @@ def callback(request: Request, db: Session = Depends(get_db)):
     db.commit()
 
     request.session["user_id"] = user.id
-    return RedirectResponse("/docs")
+    return RedirectResponse("/")
 
 
 def email_allowed(email: str) -> bool:
     allowed = {e.strip().lower() for e in get_settings().allowed_emails.split(",") if e.strip()}
     return not allowed or email.lower() in allowed
+
+
+@router.get("/me")
+def me(request: Request, db: Session = Depends(get_db)):
+    uid = request.session.get("user_id")
+    user = db.get(User, uid) if uid else None
+    if user is None:
+        raise HTTPException(401, "Not signed in")
+    return {"email": user.email}
 
 
 @router.post("/logout")

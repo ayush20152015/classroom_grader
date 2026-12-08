@@ -81,3 +81,20 @@ def latest_key(db: Session, coursework_id: str) -> AnswerKey | None:
         .order_by(AnswerKey.id.desc())
         .first()
     )
+
+
+@router.get("/courses/{course_id}/assignments/{coursework_id}/answer-key")
+def get_answer_key(course_id: str, coursework_id: str, db: Session = Depends(get_db), _user=Depends(current_user)):
+    key = latest_key(db, coursework_id)
+    if key is None:
+        raise HTTPException(404, "No answer key yet")
+    return {
+        "key_id": key.id,
+        "question": key.question,
+        "reference_answer": key.reference_answer,
+        "total_marks": key.total_marks,
+        "min_marks": key.min_marks,
+        "rubric": key.rubric,
+        "files": [Path(p).name for p in key.diagram_paths],
+        "warnings": key.warnings,
+    }
