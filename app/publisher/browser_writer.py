@@ -91,9 +91,12 @@ _OUTLINE_JS = """(names) => {
     const hits = [...document.querySelectorAll("body *")].filter((e) => e.children.length === 0 &&
       e.textContent.trim().replace(/\\s+/g, " ") === n);
     out.push(`NAME "${n}": ${hits.length} match(es)`);
-    let e = hits[0];
-    for (let i = 0; i < 10 && e; i++, e = e.parentElement)
-      out.push("  ^ " + desc(e) + ` [inputs inside: ${e.querySelectorAll("input").length}; text: "${(e.innerText || "").replace(/\\s+/g, " ").slice(0, 90)}"]`);
+    hits.slice(0, 3).forEach((h, k) => {
+      out.push(`  mention ${k + 1}:`);
+      let e = h;
+      for (let i = 0; i < 10 && e; i++, e = e.parentElement)
+        out.push("    ^ " + desc(e) + ` [inputs inside: ${e.querySelectorAll("input").length}; text: "${(e.innerText || "").replace(/\\s+/g, " ").slice(0, 90)}"]`);
+    });
   }
   const heads = [...document.querySelectorAll('[role="columnheader"]')].slice(0, 15)
     .map((h) => (h.innerText || "").replace(/\\s+/g, " ").slice(0, 70));
@@ -132,13 +135,14 @@ def _on_student_work(page, course_id, coursework_id, grades, dry_run, shots_dir,
         raise _PageNotRecognised(f"'{grades[0].student}' didn't appear within "
                                  f"{LOAD_TIMEOUT_MS // 1000} s (page: {page.url})") from e
 
+    everyone = [g.student for g in grades]
     results: list[PublishResult] = []
     for g in grades:
         if should_cancel():
             results.append(PublishResult(g.submission_id, g.student, g.score, "skipped", "cancelled"))
             continue
         try:
-            box = sel.student_grade_box(page, g.student)
+            box = sel.student_grade_box(page, g.student, everyone)
             box.scroll_into_view_if_needed()
             if dry_run:
                 current = sel.read_box(box)
@@ -151,7 +155,7 @@ def _on_student_work(page, course_id, coursework_id, grades, dry_run, shots_dir,
             page.wait_for_timeout(PAUSE_MS)  # let Classroom save the draft
             if sel.is_login_page(page):
                 raise NeedsLogin("Signed out during publishing")
-            shown = sel.read_box(sel.student_grade_box(page, g.student))
+            shown = sel.read_box(sel.student_grade_box(page, g.student, everyone))
             ok = _same(shown, g.score)
             results.append(PublishResult(g.submission_id, g.student, g.score, "ok" if ok else "mismatch",
                                          "" if ok else f"grade box shows '{shown}'"))

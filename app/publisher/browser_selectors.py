@@ -140,25 +140,59 @@ def _load_more(page: Page) -> None:
     page.wait_for_timeout(700)
 
 
-def student_grade_box(page: Page, student: str, scroll_tries: int = 8) -> Locator:
-    """The grade box in this student's entry on the Student work page."""
-    for attempt in range(scroll_tries + 1):
-        names = _name_nodes(page, student)
-        boxes = []
-        for i in range(names.count()):
-            entry = names.nth(i).locator(f"xpath=ancestor::*[.//{_GRADE_BOX_XPATH}][1]")
-            if entry.count():
-                boxes.append(entry.first.locator(GRADE_BOX).first)
-        if len(boxes) == 1:
-            return boxes[0]
-        if len(boxes) > 1:
-            raise LookupError(f"{len(boxes)} students are listed as '{student}': ambiguous, skipped")
+_FIND_BOX_JS = """([name, others, mark]) => {
+  const norm = (s) => (s || "").replace(/\\s+/g, " ").trim();
+  const isBox = (el) => !["checkbox", "radio", "hidden", "search", "submit", "button", "file"]
+    .includes((el.getAttribute("type") || "text").toLowerCase());
+  const boxesIn = (el) => [...el.querySelectorAll("input")].filter(isBox);
+  document.querySelectorAll(`[data-cg-box="${mark}"]`).forEach((e) => e.removeAttribute("data-cg-box"));
+  // the innermost elements whose whole text is the student's name
+  const nodes = [...document.querySelectorAll("body *")].filter((e) =>
+    norm(e.textContent) === name && ![...e.children].some((c) => norm(c.textContent) === name));
+  const found = new Set();
+  for (const n of nodes) {
+    for (let e = n.parentElement; e && e !== document.body; e = e.parentElement) {
+      const boxes = boxesIn(e);
+      if (boxes.length === 0) continue;
+      // The first ancestor that holds a grade box decides. It is this student's entry only
+      // if it holds exactly one box and no other student's name; otherwise this mention of
+      // the name (a card, a heading) isn't next to a grade box of its own.
+      const text = norm(e.textContent).split(name).join(" | ");  // so "Ali" isn't found inside "Ali Khan"
+      if (boxes.length === 1 && !others.some((o) => o !== name && text.includes(o))) found.add(boxes[0]);
+      break;
+    }
+  }
+  const list = [...found];
+  if (list.length === 1) list[0].setAttribute("data-cg-box", mark);
+  return { mentions: nodes.length, boxes: list.length };
+}"""
+
+_marks = iter(range(1, 10**9))
+
+
+def student_grade_box(page: Page, student: str, all_students: list[str] | None = None,
+                      scroll_tries: int = 8) -> Locator:
+    """The grade box in this student's own entry on the Student work page.
+
+    A box counts only if the nearest part of the page around the student's name holds
+    exactly that one grade box and no other student's name, so a grade can never be
+    typed into someone else's box. The same box reached twice (the name is often
+    written twice in an entry, once for screen readers) counts once."""
+    name = " ".join(student.split())
+    others = [" ".join(o.split()) for o in (all_students or [])]
+    mark = f"m{next(_marks)}"
+    for _ in range(scroll_tries + 1):
+        r = page.evaluate(_FIND_BOX_JS, [name, others, mark])
+        if r["boxes"] == 1:
+            return page.locator(f'[data-cg-box="{mark}"]')
+        if r["boxes"] > 1:
+            raise LookupError(f"{r['boxes']} grade boxes belong to '{student}': ambiguous, skipped")
+        if r["mentions"] and not r["boxes"]:
+            # the name is on the page, but not next to a grade box of its own; more of the
+            # list may still need to load
+            pass
         _load_more(page)
-    raise LookupError(f"'{student}' not found on the assignment's Student work page")
-
-
-_GRADE_BOX_XPATH = ("input[not(@type='checkbox') and not(@type='radio') and not(@type='hidden') "
-                    "and not(@type='search')]")
+    raise LookupError(f"no grade box next to '{student}' on the assignment's Student work page")
 
 
 def read_box(box: Locator) -> str:

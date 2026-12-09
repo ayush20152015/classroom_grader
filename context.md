@@ -77,8 +77,14 @@ Owner's goal: teachers who can't run commands sign in to the Render app, and **C
    sign-in; switches to visible if Google refuses headless), errors from both pages,
    matching of shortened column titles, and "what the helper saw" (screenshot + page
    outline uploaded to the job, shown on the Publish tab) so the real Classroom layout
-   can be fitted (branch `claude/helper-diagnostics`). **Next: get those diagnostics from
-   the owner's next dry run and fit `browser_selectors.student_grade_box` to them.**
+   can be fitted (commit 73c14be).
+7. Next real run: the assignment page loaded and the names were found, but every
+   student was "2 students are listed as '…': ambiguous" (the name is in the page more
+   than once). `student_grade_box` now runs in the page: from each mention of the name,
+   the nearest ancestor that holds a grade box counts only if it holds exactly one box and
+   no other student's name; the same box reached twice counts once (branch
+   `claude/one-box-per-student`). If it still fails, ask the owner for the Publish tab's
+   "What the helper saw" (screenshot + Page outline, which now lists every mention).
 
 ## Testing
 
