@@ -38,6 +38,12 @@ Owner's goal: teachers who can't run commands sign in to the Render app, and **C
     Mac/Linux or Windows); it opens Chrome for a one-time manual Google sign-in (the
     password is never seen or stored), then polls the app for publish jobs over HTTPS with
     its own key (`cgh_…`, kind "helper" in `connector_keys`).
+  - The helper opens the assignment's own **Student work** page straight from its address,
+    `/u/0/c/<base64 course id>/a/<base64 coursework id>/submissions/by-status/and-sort-last-name/all`
+    (`browser_selectors.student_work_url`), and types each grade into that student's grade
+    box. The Grades page (all assignments) timed out in big classes; it is now only a
+    fallback when the Student work page isn't recognised. Never wait for "networkidle" on
+    Classroom (it keeps connections open).
   - Fallback while no helper is running: the Publish tab lists the grades with the
     gradebook link, the CSV and a request for Claude in Chrome.
   - Live publishing requires a finished dry run for that assignment.
@@ -59,7 +65,11 @@ Owner's goal: teachers who can't run commands sign in to the Render app, and **C
 3. Publish failed on Render with "Playwright not installed": made it fall back to a
    by-hand list (commit 6a8e233).
 4. Owner wants those grades actually written to Classroom as drafts by a Playwright
-   worker: added the publisher helper (branch `claude/publish-helper`).
+   worker: added the publisher helper (commit 206b62f). Versioned app.js/styles.css so
+   browsers load the new script after a deploy (a629290).
+5. The Grades page timed out for classes with many assignments: the helper now goes
+   straight to the assignment's Student work page by building its link
+   (branch `claude/publish-by-assignment-link`).
 
 ## Testing
 

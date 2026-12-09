@@ -20,9 +20,21 @@ if TYPE_CHECKING:  # Playwright is optional; only needed when actually publishin
     from playwright.sync_api import Locator, Page
 
 
+def encode_id(numeric_id: str) -> str:
+    """Classroom addresses use base64 of the numeric id ('871022945550' -> 'ODcxMDIyOTQ1NTUw')."""
+    s = str(numeric_id).strip()
+    return base64.b64encode(s.encode()).decode().rstrip("=") if s.isdigit() else s
+
+
 def gradebook_url(course_id: str, account_index: int = 0) -> str:
-    encoded = base64.b64encode(course_id.encode()).decode().rstrip("=")
-    return f"https://classroom.google.com/u/{account_index}/c/{encoded}/gb/sort-name/default"
+    return f"https://classroom.google.com/u/{account_index}/c/{encode_id(course_id)}/gb/sort-name/default"
+
+
+def student_work_url(course_id: str, coursework_id: str, account_index: int = 0) -> str:
+    """The assignment's own Student work page: one assignment only, so it loads fast
+    even in classes with many assignments (unlike the Grades page)."""
+    return (f"https://classroom.google.com/u/{account_index}/c/{encode_id(course_id)}"
+            f"/a/{encode_id(coursework_id)}/submissions/by-status/and-sort-last-name/all")
 
 
 def is_login_page(page: Page) -> bool:
@@ -31,7 +43,7 @@ def is_login_page(page: Page) -> bool:
 
 def wait_for_grid(page: Page) -> Locator:
     grid = page.get_by_role("grid").first
-    grid.wait_for(state="visible", timeout=30_000)
+    grid.wait_for(state="visible", timeout=90_000)
     return grid
 
 
@@ -75,3 +87,61 @@ def read_cell_grade(cell: Locator) -> str:
     # cells show e.g. "8/10" or "8\nDraft"; take the first number
     text = cell.inner_text().strip().split("\n")[0]
     return text.split("/")[0].strip()
+
+
+# ---------- Student work page (one assignment) ----------
+# Each student in the list has a grade box ("__/10"). Typing a number there and
+# pressing Enter saves a draft grade; it is not returned to the student.
+
+GRADE_BOX = 'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="search"])'
+
+
+def _xpath_literal(s: str) -> str:
+    if "'" not in s:
+        return f"'{s}'"
+    if '"' not in s:
+        return f'"{s}"'
+    return "concat(" + ", \"'\", ".join(f"'{part}'" for part in s.split("'")) + ")"
+
+
+def _name_nodes(page: Page, student: str) -> Locator:
+    """The innermost elements whose whole text is the student's name."""
+    lit = _xpath_literal(" ".join(student.split()))
+    return page.locator(f"xpath=//*[normalize-space(.)={lit} and not(.//*[normalize-space(.)={lit}])]")
+
+
+def wait_for_student_work(page: Page, any_student: str, timeout: int = 90_000) -> None:
+    _name_nodes(page, any_student).first.wait_for(state="attached", timeout=timeout)
+
+
+def _load_more(page: Page) -> None:
+    """The student list loads as it scrolls: scroll every scrollable area down."""
+    page.evaluate("""() => { for (const el of document.querySelectorAll('*')) {
+        if (el.scrollHeight > el.clientHeight + 20 && getComputedStyle(el).overflowY.match(/auto|scroll/))
+            el.scrollTop = el.scrollHeight; } window.scrollTo(0, document.body.scrollHeight); }""")
+    page.wait_for_timeout(700)
+
+
+def student_grade_box(page: Page, student: str, scroll_tries: int = 8) -> Locator:
+    """The grade box in this student's entry on the Student work page."""
+    for attempt in range(scroll_tries + 1):
+        names = _name_nodes(page, student)
+        boxes = []
+        for i in range(names.count()):
+            entry = names.nth(i).locator(f"xpath=ancestor::*[.//{_GRADE_BOX_XPATH}][1]")
+            if entry.count():
+                boxes.append(entry.first.locator(GRADE_BOX).first)
+        if len(boxes) == 1:
+            return boxes[0]
+        if len(boxes) > 1:
+            raise LookupError(f"{len(boxes)} students are listed as '{student}': ambiguous, skipped")
+        _load_more(page)
+    raise LookupError(f"'{student}' not found on the assignment's Student work page")
+
+
+_GRADE_BOX_XPATH = ("input[not(@type='checkbox') and not(@type='radio') and not(@type='hidden') "
+                    "and not(@type='search')]")
+
+
+def read_box(box: Locator) -> str:
+    return (box.input_value() or "").strip()

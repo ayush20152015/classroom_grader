@@ -106,7 +106,7 @@ def run_job(job_id: int, queue_job_id: int | None = None):
         else:
             results = publish_browser(
                 job.course_id, cw["title"], grades, dry, out_dir,
-                should_cancel=cancelled,
+                should_cancel=cancelled, coursework_id=job.coursework_id,
             )
 
         job.results = [r.as_dict() for r in results] + held_results(held)

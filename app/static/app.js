@@ -191,7 +191,7 @@ async function pageAssignments(courseId) {
       ${list.map((a) => `<tr class="clickable" data-href="#/c/${esc(courseId)}/a/${esc(a.id)}">
         <td><div class="who"><span class="avatar" style="--h:${hue(a.title)};border-radius:10px">${esc(initials(a.title))}</span><span class="nm">${esc(a.title)}</span></div></td>
         <td>${fmt(a.max_points)}</td>
-        <td class="hide-sm">${a.app_created ? '<span class="pill ok">Classroom API</span>' : '<span class="pill info">CSV export</span>'}</td>
+        <td class="hide-sm">${a.app_created ? '<span class="pill ok">Classroom API</span>' : '<span class="pill info">Publisher helper</span>'}</td>
         <td style="text-align:right"><span class="chev">›</span></td></tr>`).join("")}
       </tbody></table></div>` : empty("📄", "No assignments yet", "Create an assignment in Google Classroom and it will show up here.")}</div>`;
   document.querySelectorAll("tr[data-href]").forEach((tr) => (tr.onclick = () => (location.hash = tr.dataset.href)));
@@ -522,6 +522,11 @@ async function helperCard() {
 }
 
 /* ---------- tab 3: publish ---------- */
+// The assignment's own Student work page in Classroom (ids are base64 in its addresses)
+const classroomId = (id) => (/^\d+$/.test(id) ? btoa(id).replace(/=+$/, "") : id);
+const studentWorkUrl = (courseId, workId) =>
+  `https://classroom.google.com/u/0/c/${classroomId(courseId)}/a/${classroomId(workId)}/submissions/by-status/and-sort-last-name/all`;
+
 async function tabPublish({ courseId, workId, work }) {
   const [rows, helper] = await Promise.all([api(`/grades/assignment/${workId}`), work?.app_created ? null : api("/helper/key")]);
   const approved = rows.filter((r) => r.score != null && r.approved).length;
@@ -542,6 +547,7 @@ async function tabPublish({ courseId, workId, work }) {
       <div class="btn-row">
         <button class="btn" id="dry">Check first (dry run)</button>
         <button class="btn primary" id="live">Publish drafts</button>
+        <a class="btn" href="${esc(studentWorkUrl(courseId, workId))}" target="_blank" rel="noopener">Open in Classroom ↗</a>
       </div>
       <div id="job" style="margin-top:1rem"></div>
     </div>`;
@@ -577,7 +583,7 @@ function renderWaiting(job, work) {
       Start it with <b>Classroom Grader helper</b> on your Desktop (or <a href="#/connect">set it up</a>); it picks this up within seconds.</div>
     <details style="margin-top:.8rem"><summary class="small">Or enter them yourself</summary>
       <div class="btn-row" style="margin:.8rem 0">
-        <a class="btn small" href="${esc(job.gradebook_url)}" target="_blank" rel="noopener">Open Classroom gradebook ↗</a>
+        <a class="btn small" href="${esc(job.student_work_url)}" target="_blank" rel="noopener">Open this assignment in Classroom ↗</a>
         ${job.csv_url ? `<a class="btn small" href="${esc(job.csv_url)}">⬇ Download grades CSV</a>` : ""}
       </div>
       ${claudeApp() ? `<p class="small muted">or ask Claude with Claude in Chrome on: <span class="kbd">${esc(ask)}</span></p>` : ""}

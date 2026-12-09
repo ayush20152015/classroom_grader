@@ -1,8 +1,14 @@
-"""Publish by typing draft grades into the Classroom Grades page (Playwright).
+"""Publish by typing draft grades into Google Classroom (Playwright).
+
+It opens the assignment's own Student work page directly from its address
+(/c/<class>/a/<assignment>/submissions/...), types each grade into that student's
+grade box and re-reads it. That page holds one assignment, so it stays fast in classes
+with many assignments, where the Grades page can time out. If the Student work page
+isn't recognised it falls back to the Grades page.
 
 Rules: uses a saved, manually signed-in profile (never types passwords); enters
-drafts only and never clicks "Return"; one cell at a time with pauses; re-reads
-every cell after typing it.
+drafts only and never clicks "Return"; one student at a time with pauses; re-reads
+every grade after typing it.
 """
 
 from pathlib import Path
@@ -11,6 +17,7 @@ from app.publisher import browser_selectors as sel
 from app.publisher.types import GradeToPublish, NeedsLogin, PublishResult
 
 PAUSE_MS = 800
+LOAD_TIMEOUT_MS = 90_000
 
 
 def publish_browser(
@@ -22,6 +29,7 @@ def publish_browser(
     should_cancel=lambda: False,
     headless: bool = False,
     profile_dir: Path | None = None,
+    coursework_id: str | None = None,
 ) -> list[PublishResult]:
     try:
         from playwright.sync_api import sync_playwright
@@ -32,55 +40,115 @@ def publish_browser(
         from app.config import get_settings
         profile_dir = get_settings().classroom_profile_dir
     shots_dir.mkdir(parents=True, exist_ok=True)
-    results: list[PublishResult] = []
 
     with sync_playwright() as p:
         ctx = open_profile(p, profile_dir, headless)
         try:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            page.goto(sel.gradebook_url(course_id))
-            page.wait_for_load_state("networkidle")
-            if sel.is_login_page(page):
-                raise NeedsLogin("Browser profile is signed out: run scripts/classroom_login.py")
-
-            grid = sel.wait_for_grid(page)
-            col = sel.column_index(grid, assignment_title)
-
-            for g in grades:
-                if should_cancel():
-                    results.append(PublishResult(g.submission_id, g.student, g.score, "skipped", "cancelled"))
-                    continue
+            page.set_default_timeout(30_000)
+            if coursework_id and grades:
                 try:
-                    cell = sel.grade_cell(grid, g.student, col)
-                    cell.scroll_into_view_if_needed()
-                    if dry_run:
-                        current = sel.read_cell_grade(cell)
-                        results.append(PublishResult(
-                            g.submission_id, g.student, g.score, "would_write",
-                            f"cell found, currently '{current or 'empty'}'"))
-                        continue
-
-                    box = sel.grade_input(page, cell)
-                    box.fill(f"{g.score:g}")
-                    box.press("Enter")
-                    page.wait_for_timeout(PAUSE_MS)  # let Classroom save
-
-                    if sel.is_login_page(page):
-                        raise NeedsLogin("Signed out during publishing")
-                    shown = sel.read_cell_grade(sel.grade_cell(grid, g.student, col))
-                    ok = _same(shown, g.score)
-                    results.append(PublishResult(
-                        g.submission_id, g.student, g.score, "ok" if ok else "mismatch",
-                        "" if ok else f"cell shows '{shown}'"))
-                except NeedsLogin:
-                    raise
-                except Exception as e:  # keep going for the other students
-                    shot = shots_dir / f"err_{g.submission_id}.png"
-                    page.screenshot(path=str(shot))
-                    results.append(PublishResult(g.submission_id, g.student, g.score, "failed", str(e), str(shot)))
+                    return _on_student_work(page, course_id, coursework_id, grades, dry_run, shots_dir, should_cancel)
+                except _PageNotRecognised:
+                    pass  # try the Grades page instead
+            return _on_gradebook(page, course_id, assignment_title, grades, dry_run, shots_dir, should_cancel)
         finally:
             ctx.close()
+
+
+class _PageNotRecognised(Exception):
+    pass
+
+
+def _open(page, url: str) -> None:
+    # Classroom keeps connections open, so never wait for "networkidle"
+    page.goto(url, wait_until="domcontentloaded", timeout=LOAD_TIMEOUT_MS)
+    if sel.is_login_page(page):
+        raise NeedsLogin("Signed out of Google: sign in again in the helper's Chrome window")
+
+
+def _on_student_work(page, course_id, coursework_id, grades, dry_run, shots_dir, should_cancel):
+    _open(page, sel.student_work_url(course_id, coursework_id))
+    try:
+        sel.wait_for_student_work(page, grades[0].student, LOAD_TIMEOUT_MS)
+    except Exception as e:
+        if sel.is_login_page(page):
+            raise NeedsLogin("Signed out of Google: sign in again in the helper's Chrome window") from e
+        raise _PageNotRecognised() from e
+
+    results: list[PublishResult] = []
+    for g in grades:
+        if should_cancel():
+            results.append(PublishResult(g.submission_id, g.student, g.score, "skipped", "cancelled"))
+            continue
+        try:
+            box = sel.student_grade_box(page, g.student)
+            box.scroll_into_view_if_needed()
+            if dry_run:
+                current = sel.read_box(box)
+                results.append(PublishResult(g.submission_id, g.student, g.score, "would_write",
+                                             f"grade box found, currently '{current or 'empty'}'"))
+                continue
+            box.click()
+            box.fill(f"{g.score:g}")
+            box.press("Enter")
+            page.wait_for_timeout(PAUSE_MS)  # let Classroom save the draft
+            if sel.is_login_page(page):
+                raise NeedsLogin("Signed out during publishing")
+            shown = sel.read_box(sel.student_grade_box(page, g.student))
+            ok = _same(shown, g.score)
+            results.append(PublishResult(g.submission_id, g.student, g.score, "ok" if ok else "mismatch",
+                                         "" if ok else f"grade box shows '{shown}'"))
+        except NeedsLogin:
+            raise
+        except Exception as e:  # keep going for the other students
+            results.append(_failed(page, g, e, shots_dir))
+    if all(r.result == "failed" for r in results):
+        raise _PageNotRecognised()  # nobody's grade box found: the layout isn't what we expect
     return results
+
+
+def _on_gradebook(page, course_id, assignment_title, grades, dry_run, shots_dir, should_cancel):
+    _open(page, sel.gradebook_url(course_id))
+    grid = sel.wait_for_grid(page)
+    col = sel.column_index(grid, assignment_title)
+    results: list[PublishResult] = []
+    for g in grades:
+        if should_cancel():
+            results.append(PublishResult(g.submission_id, g.student, g.score, "skipped", "cancelled"))
+            continue
+        try:
+            cell = sel.grade_cell(grid, g.student, col)
+            cell.scroll_into_view_if_needed()
+            if dry_run:
+                current = sel.read_cell_grade(cell)
+                results.append(PublishResult(g.submission_id, g.student, g.score, "would_write",
+                                             f"cell found, currently '{current or 'empty'}'"))
+                continue
+            box = sel.grade_input(page, cell)
+            box.fill(f"{g.score:g}")
+            box.press("Enter")
+            page.wait_for_timeout(PAUSE_MS)  # let Classroom save
+            if sel.is_login_page(page):
+                raise NeedsLogin("Signed out during publishing")
+            shown = sel.read_cell_grade(sel.grade_cell(grid, g.student, col))
+            ok = _same(shown, g.score)
+            results.append(PublishResult(g.submission_id, g.student, g.score, "ok" if ok else "mismatch",
+                                         "" if ok else f"cell shows '{shown}'"))
+        except NeedsLogin:
+            raise
+        except Exception as e:  # keep going for the other students
+            results.append(_failed(page, g, e, shots_dir))
+    return results
+
+
+def _failed(page, g: GradeToPublish, e: Exception, shots_dir: Path) -> PublishResult:
+    shot = shots_dir / f"err_{g.submission_id}.png"
+    try:
+        page.screenshot(path=str(shot))
+    except Exception:
+        shot = Path("")
+    return PublishResult(g.submission_id, g.student, g.score, "failed", str(e).splitlines()[0][:300], str(shot))
 
 
 def open_profile(p, profile_dir: Path, headless: bool = False):

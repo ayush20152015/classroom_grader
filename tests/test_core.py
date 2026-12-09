@@ -5,7 +5,7 @@ import pytest
 from app.answer_key.validator import validate
 from app.grading.grader import build_parts, enforce_rubric, grade
 from app.grading.normalize import normalized_score
-from app.publisher.browser_selectors import gradebook_url
+from app.publisher.browser_selectors import gradebook_url, student_work_url
 from app.publisher.jobs import choose_method
 from app.schemas import CriterionResult, RubricItem, ScoreResult, StudentResponse
 from app.submissions.classroom import drive_file_ids, map_status
@@ -330,3 +330,11 @@ def test_gemini_moves_to_next_model_when_daily_quota_is_out(monkeypatch):
     with pytest.raises(pv.RateLimited) as e:
         prov([{"text": "x"}], [])
     assert e.value.daily
+
+
+def test_student_work_url_goes_straight_to_the_assignment():
+    assert student_work_url("871022945550", "749123456789") == (
+        "https://classroom.google.com/u/0/c/ODcxMDIyOTQ1NTUw/a/NzQ5MTIzNDU2Nzg5"
+        "/submissions/by-status/and-sort-last-name/all")
+    # already-encoded ids pass through
+    assert "/c/ODcxMDIyOTQ1NTUw/a/NzQ5" in student_work_url("ODcxMDIyOTQ1NTUw", "NzQ5")

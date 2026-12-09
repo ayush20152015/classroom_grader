@@ -116,7 +116,7 @@ def handle(cfg: dict, job: dict) -> None:
     try:
         results = [] if not grades else publish_browser(
             job["course_id"], title, grades, dry, SHOTS / str(job["job_id"]),
-            headless=False, profile_dir=PROFILE)
+            headless=False, profile_dir=PROFILE, coursework_id=job["coursework_id"])
         body = {"status": "done", "results": [r.as_dict() for r in results]}
         counts: dict[str, int] = {}
         for r in results:
