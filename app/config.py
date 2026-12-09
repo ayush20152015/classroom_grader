@@ -29,8 +29,10 @@ class Settings(BaseSettings):
     worker_threads: int = 2
     default_course_id: str = "871022945550"
 
-    # gemini = free tier (Google may use free-tier content to improve its products)
-    # claude = paid, not used for training by default
+    # gemini     = free tier (Google may use free-tier content to improve its products)
+    # claude     = Claude API, paid per submission, not used for training by default
+    # claude_app = the teacher grades with Claude in the Claude desktop app, through
+    #              this app's connector (no AI key on the server; see /connector)
     llm_provider: str = "gemini"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"

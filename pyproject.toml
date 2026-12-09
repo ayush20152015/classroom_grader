@@ -19,6 +19,8 @@ dependencies = [
     "google-auth",
     "google-auth-oauthlib",
     "google-api-python-client",
+    "mcp>=2.3,<3",
+    "pypdfium2",
 ]
 
 [project.optional-dependencies]
@@ -27,6 +29,8 @@ dev = ["pytest", "httpx"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [build-system]
 requires = ["setuptools>=68"]

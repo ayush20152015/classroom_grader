@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app import workqueue
 from app.answer_key.router import latest_key
 from app.auth.router import current_user
+from app.config import get_settings
 from app.db import get_db
 from app.grading.grader import GradingError, grade
 from app.grading.normalize import normalized_score
@@ -31,6 +32,7 @@ def _serialize(g: Grade, sub: Submission) -> dict:
         "review_reasons": g.review_reasons,
         "approved": g.approved,
         "model": g.model or "",
+        "feedback": g.feedback or "",
     }
 
 
@@ -47,6 +49,12 @@ def grade_one(db: Session, key, sub: Submission) -> Grade:
     return g
 
 
+def _claude_app_mode():
+    if get_settings().llm_provider == "claude_app":
+        raise HTTPException(409, "Grading happens in the Claude app: open Claude and ask it to grade this "
+                                 "assignment (see Connect Claude).")
+
+
 def _key_or_404(db, coursework_id):
     key = latest_key(db, coursework_id)
     if key is None:
@@ -56,6 +64,7 @@ def _key_or_404(db, coursework_id):
 
 @router.post("")
 def grade_submission(req: GradeRequest, db: Session = Depends(get_db)):
+    _claude_app_mode()
     key = _key_or_404(db, req.coursework_id)
     sub = db.get(Submission, req.submission_id)
     if sub is None or sub.coursework_id != req.coursework_id:
@@ -75,6 +84,7 @@ class BatchRequest(BaseModel):
 @router.post("/batch", status_code=202)
 def grade_all(req: BatchRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Queue grading jobs (one per submission); poll GET /jobs/{job_id}."""
+    _claude_app_mode()
     _key_or_404(db, req.coursework_id)
     if existing := workqueue.active_group(db, "group", f"grade:{req.coursework_id}"):
         return {"job_id": existing.id}

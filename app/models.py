@@ -58,6 +58,18 @@ class Grade(Base):
     approved: Mapped[bool] = mapped_column(Boolean, default=False)
     review_reasons: Mapped[list] = mapped_column(JSON, default=list)
     model: Mapped[str | None] = mapped_column(String, nullable=True)  # which model graded it
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)  # for the student (Claude app grades)
+
+
+class ConnectorKey(Base):
+    """A teacher's link for the Claude app connector. Only a hash of the secret is kept."""
+
+    __tablename__ = "connector_keys"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class PublishJob(Base):

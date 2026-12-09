@@ -67,7 +67,7 @@ def me(request: Request, db: Session = Depends(get_db)):
     user = db.get(User, uid) if uid else None
     if user is None:
         raise HTTPException(401, "Not signed in")
-    return {"email": user.email}
+    return {"email": user.email, "grading_mode": get_settings().llm_provider}
 
 
 @router.post("/logout")

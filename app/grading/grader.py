@@ -8,7 +8,7 @@ from app.grading.prompts import render_rubric
 from app.grading.providers import GradingError, Part, Provider, get_provider
 from app.schemas import CriterionResult, ScoreResult
 
-__all__ = ["GradingError", "GradeOutcome", "build_parts", "enforce_rubric", "grade"]
+__all__ = ["GradingError", "GradeOutcome", "build_parts", "enforce_rubric", "grade", "outcome_from_results"]
 
 
 @dataclass
@@ -71,8 +71,9 @@ def review_reasons(criteria, sub, total: float) -> list[str]:
     reasons = []
     if any(c.source == "interpreted" for c in criteria):
         reasons.append("vague rubric item interpreted")
-    if any(c.needs_review for c in criteria):
-        reasons.append("model flagged a criterion")
+    for c in criteria:
+        if c.needs_review:
+            reasons.append(f"{c.criterion_id}: {c.reason or 'flagged by the grader'}")
     if getattr(sub, "skipped_files", None):
         reasons.append(f"attachments not graded: {', '.join(sub.skipped_files)}")
     if any(abs(total - b) <= s.boundary_margin for b in s.grade_boundaries):
@@ -133,3 +134,13 @@ def _outcome(key, criteria, problems, sub=None) -> GradeOutcome:
         needs_review=bool(reasons),
         review_reasons=reasons,
     )
+
+
+def outcome_from_results(key, sub, criteria: list[CriterionResult]) -> tuple[GradeOutcome | None, list[str]]:
+    """A grade Claude made in the Claude app (through the connector), checked exactly
+    like a grade from the API: (outcome, problems that block saving it)."""
+    fixed, problems = enforce_rubric(ScoreResult(criteria=criteria), key.rubric)
+    blocking = [p for p in problems if "skipped" in p or "invented" in p or "duplicate" in p]
+    if blocking:
+        return None, blocking
+    return _outcome(key, fixed, problems, sub), []

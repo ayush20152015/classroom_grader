@@ -14,7 +14,7 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
-      - key: LLM_PROVIDER          # gemini (free) or claude (paid)
+      - key: LLM_PROVIDER          # gemini (free), claude (paid API) or claude_app (Claude desktop app grades)
         value: gemini
       - key: GEMINI_MODELS         # auto = rotate through every free model when one's daily quota runs out
         value: auto

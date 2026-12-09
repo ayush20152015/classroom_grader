@@ -18,8 +18,36 @@ diagrams), so there is no separate OCR step.
 |---|---|---|
 | `gemini` (default, `gemini-3.8-flash`) | Free tier: key from aistudio.google.com, no card | Google may use free-tier content to improve its products (and human reviewers may see it). Check your school's rules before grading real student work. |
 | `claude` (`claude-opus-5-5`) | A few cents per submission | API data isn't used for training by default |
+| `claude_app` | Your Claude plan, no API key | Claude in the teacher's own Claude app does the grading (see below) |
 
-Both get the same prompt and output schema; the rubric checks run in code either way.
+All three get the same rules and rubric; the rubric checks run in code either way.
+
+## Grade with Claude in the Claude app (no commands)
+
+With `LLM_PROVIDER=claude_app` this app doesn't call a model itself. Claude, in the
+teacher's Claude desktop app (or claude.ai), grades through a connector that this app
+hosts at `/mcp/<secret>`.
+
+For the teacher:
+1. Sign in to this web app with Google and click **Connect Claude** (top right).
+   Click **Create my link** and copy it.
+2. In Claude: **Settings → Connectors → Add custom connector**. Name it
+   `Classroom Grader`, paste the link and click **Add**.
+3. Save the question and rubric on the assignment's **Answer key** tab.
+4. In a Claude chat, say: `Grade the "<assignment>" assignment with Classroom Grader.`
+   Claude fetches the work from Classroom, reads every page, grades against the rubric
+   and saves each grade (with feedback) here. The **Grade** tab updates live.
+5. Approve anything flagged, then **Publish**. Assignments created by this app get
+   draft grades through the Classroom API. For assignments created in Classroom, use
+   the CSV, or ask Claude in Chrome to type the grades into the gradebook.
+
+The connector tools are: list classes and assignments, read the answer key, fetch and
+read submissions, save, list and approve grades, and send grades to Classroom (a dry
+run first, then live). Grades are always drafts; nothing is returned to students.
+
+The link works like a password: it lets Claude act as that teacher in this app.
+Creating a new link replaces the old one, and **Disconnect** revokes it. Only a hash
+of it is stored.
 
 | Service | Module | Job |
 |---|---|---|

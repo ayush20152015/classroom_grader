@@ -9,6 +9,8 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.answer_key.router import router as answer_key_router
 from app.auth.router import router as auth_router
+from app.claude_app.mcp_server import ConnectorGate, http_app, mcp as claude_connector
+from app.claude_app.router import router as connector_router
 from app.config import get_settings
 from app.db import init_db
 from app.jobs_api import router as jobs_router
@@ -24,7 +26,9 @@ async def lifespan(_app):
     import app.jobs_registry  # noqa: F401  (registers job handlers)
 
     start_workers(get_settings().worker_threads)
-    yield
+    http_app(rebuild=True)  # the Claude connector's endpoint, with a fresh session manager
+    async with claude_connector.session_manager.run():
+        yield
 
 
 app = FastAPI(title="Classroom Grader", lifespan=lifespan)
@@ -36,6 +40,8 @@ app.include_router(answer_key_router)   # Service II
 app.include_router(grading_router)      # Service IV
 app.include_router(publisher_router)    # Service V
 app.include_router(jobs_router)         # background job progress
+app.include_router(connector_router)    # Claude app connector setup
+app.mount("/mcp", ConnectorGate())      # the Claude app connector itself: /mcp/<secret>
 
 
 @app.get("/health")

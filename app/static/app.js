@@ -1,7 +1,8 @@
 /* Classroom Grader web app: plain JS, no build step.
    Routes:  #/                      your classes
             #/c/{course}            assignments in a class
-            #/c/{course}/a/{work}   one assignment: answer key, grading, publish */
+            #/c/{course}/a/{work}   one assignment: answer key, grading, publish
+            #/connect               connect the Claude app (grading with Claude) */
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -100,10 +101,64 @@ function showLogin() {
     </div>`;
 }
 
+let gradingMode = "gemini";
+const claudeApp = () => gradingMode === "claude_app";
+
 async function loadAccount() {
   const me = await api("/auth/me");
-  $("#account").innerHTML = `${avatar(me.email)}<span class="email">${esc(me.email)}</span><button class="btn small ghost" id="logout">Sign out</button>`;
+  gradingMode = me.grading_mode || "gemini";
+  $("#account").innerHTML = `${claudeApp() ? '<a class="btn small" href="#/connect">Connect Claude</a>' : ""}${avatar(me.email)}<span class="email">${esc(me.email)}</span><button class="btn small ghost" id="logout">Sign out</button>`;
   $("#logout").onclick = async () => { await api("/auth/logout", { method: "POST" }); cache.courses = null; cache.assignments = {}; showLogin(); };
+}
+
+/* ---------- connect the Claude app ---------- */
+async function pageConnect() {
+  crumbs([{ label: "Classes", href: "#/" }, { label: "Connect Claude" }]);
+  const st = await api("/connector");
+  $("#view").innerHTML = `
+    <div class="page-head"><div><div class="eyebrow">Grading with Claude</div><h1>Connect the Claude app</h1>
+      <p class="muted" style="margin:0">Claude does the grading in your Claude desktop app. Do this once; it takes a minute.</p></div></div>
+    <div class="card">
+      <h2>1. Get your connector link</h2>
+      ${st.connected ? `<p class="small muted">You have a link${st.last_used_at ? `, last used ${esc(new Date(st.last_used_at).toLocaleString())}` : ", not used yet"}. For safety it can't be shown again: make a new one if you need it (the old one stops working).</p>` : ""}
+      <div class="btn-row"><button class="btn primary" id="mk">${st.connected ? "Make a new link" : "Create my link"}</button>
+        ${st.connected ? '<button class="btn danger" id="rm">Disconnect</button>' : ""}</div>
+      <div id="link"></div>
+      <p class="small muted">The link lets Claude act as you in this app: your classes, answer keys, students' work and grades. Keep it private, like a password.</p>
+    </div>
+    <div class="card">
+      <h2>2. Add it to Claude</h2>
+      <ol class="steps">
+        <li>Open the <b>Claude desktop app</b> (or claude.ai) and go to <b>Settings → Connectors</b>.</li>
+        <li>Click <b>Add custom connector</b>. Name: <b>Classroom Grader</b>. URL: paste your link. Click <b>Add</b>.</li>
+        <li>In a new chat, check <b>Classroom Grader</b> is switched on in the tools menu.</li>
+      </ol>
+      <p class="small muted">If your school's Claude workspace manages connectors, an admin may need to add it for you.</p>
+    </div>
+    <div class="card">
+      <h2>3. Grade</h2>
+      <ol class="steps">
+        <li>Save the question and rubric on the assignment's <b>Answer key</b> tab here.</li>
+        <li>In Claude, say for example: <span class="kbd">Grade the "Newton quiz" assignment in Physics 9.</span></li>
+        <li>Claude fetches the work, grades every student against your rubric and saves the grades here. Watch them arrive on the <b>Grade</b> tab, approve anything flagged, then publish.</li>
+      </ol>
+    </div>`;
+  const make = async (ev) => {
+    if (st.connected && !confirm("Make a new link? The current one will stop working in Claude until you update it there.")) return;
+    await busy(ev.currentTarget, "Creating…", async () => {
+      const { url } = await api("/connector", { method: "POST" });
+      $("#link").innerHTML = `<div class="notice ok">Your link (copy it now; it won't be shown again):</div>
+        <div class="btn-row" style="margin:.5rem 0 1rem"><input id="url" class="override" style="flex:1;min-width:16rem" readonly value="${esc(url)}">
+        <button class="btn small primary" id="cp">Copy</button></div>`;
+      $("#cp").onclick = async () => { await navigator.clipboard.writeText(url); toast("Copied"); };
+      $("#url").onclick = (e) => e.target.select();
+    });
+  };
+  $("#mk").onclick = make;
+  if ($("#rm")) $("#rm").onclick = async () => {
+    if (!confirm("Disconnect Claude? The link stops working.")) return;
+    await api("/connector", { method: "DELETE" }); toast("Disconnected"); pageConnect();
+  };
 }
 
 /* ---------- pages ---------- */
@@ -256,6 +311,7 @@ function gradeCell(r) {
 function detailHtml(r) {
   if (r.score == null) return '<p class="muted">Not graded yet.</p>';
   return `<div class="detail">
+    ${r.feedback ? `<div class="notice ok">Feedback for the student: ${esc(r.feedback)}</div>` : ""}
     ${r.review_reasons?.length ? `<div class="notice warn">Why it needs review:<ul>${r.review_reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
     ${r.breakdown.map((c) => `<div class="crit">
       <div class="mk">${fmt(c.awarded)}</div>
@@ -274,7 +330,7 @@ function detailHtml(r) {
     </div></div>`;
 }
 
-async function tabGrade({ courseId, workId, show }) {
+async function tabGrade({ courseId, workId, work, show }) {
   let key = null;
   try { key = await api(`/courses/${courseId}/assignments/${workId}/answer-key`); } catch (e) { if (e.status !== 404) throw e; }
   const rows = await api(`/grades/assignment/${workId}`);
@@ -295,12 +351,13 @@ async function tabGrade({ courseId, workId, show }) {
         </div>
         <div class="btn-row">
           <button class="btn" id="sync">↻ Fetch from Classroom</button>
-          <button class="btn primary" id="grade-new" ${key && ungraded.length ? "" : "disabled"}>Grade ${ungraded.length} new</button>
-          <button class="btn" id="grade-all" ${key && rows.length ? "" : "disabled"}>Re-grade all</button>
+          ${claudeApp() ? "" : `<button class="btn primary" id="grade-new" ${key && ungraded.length ? "" : "disabled"}>Grade ${ungraded.length} new</button>
+          <button class="btn" id="grade-all" ${key && rows.length ? "" : "disabled"}>Re-grade all</button>`}
         </div>
       </div>
       <div id="progress"></div>
     </div>
+    ${claudeApp() ? claudePanel(work, ungraded.length, key) : ""}
     <div class="card">${rows.length ? `<div class="table-wrap">
       <table><thead><tr><th>Student</th><th class="hide-sm">Status</th><th class="hide-sm">Files</th><th>Grade</th><th></th></tr></thead><tbody id="rows">
       ${rows.map((r, i) => `<tr class="clickable" data-i="${i}"><td>${who(r.student)}</td><td class="hide-sm">${STATUS[r.status] ?? esc(r.status)}</td>
@@ -376,14 +433,41 @@ async function tabGrade({ courseId, workId, show }) {
       await watch(job_id, "Graded");
     } catch (e) { toast(e.message, true); }
   };
-  $("#grade-new").onclick = () => gradeJob(null);
-  $("#grade-all").onclick = () => {
+  if ($("#grade-new")) $("#grade-new").onclick = () => gradeJob(null);
+  if ($("#grade-all")) $("#grade-all").onclick = () => {
     if (confirm("Re-grade every submission? Manual score changes will be replaced.")) gradeJob(rows.map((r) => r.submission_id));
   };
+  if ($("#cp-ask")) $("#cp-ask").onclick = async () => { await navigator.clipboard.writeText($("#ask").textContent); toast("Copied: paste it into Claude"); };
+  // Claude saves grades from the Claude app: refresh this tab while it's open (not while a row is open).
+  if (claudeApp()) {
+    const before = JSON.stringify(rows.map((r) => [r.submission_id, r.score, r.approved]));
+    clearTimeout(tabGrade._t);
+    tabGrade._t = setTimeout(async function poll() {
+      if (!location.hash.endsWith("/grade")) return;
+      if (document.hidden || document.querySelector("tr.detail-row:not([hidden])")) { tabGrade._t = setTimeout(poll, 8000); return; }
+      try {
+        const now = await api(`/grades/assignment/${workId}`);
+        if (JSON.stringify(now.map((r) => [r.submission_id, r.score, r.approved])) !== before) return show("grade");
+      } catch (e) { /* try again */ }
+      tabGrade._t = setTimeout(poll, 8000);
+    }, 8000);
+  }
 
   // Pick up a job that was still running when the page was left.
   const pending = JSON.parse(sessionStorage.getItem(`job:${workId}`) || "null");
   if (pending) watch(pending.jobId, pending.verb);
+}
+
+function claudePanel(work, ungraded, key) {
+  const ask = `Grade the "${work?.title ?? "assignment"}" assignment with Classroom Grader.`;
+  return `<div class="card">
+    <h2>Grade with Claude</h2>
+    ${key ? "" : '<div class="notice warn">Save the answer key first (step 1): Claude grades against it.</div>'}
+    <p class="muted">Open your Claude app (with the Classroom Grader connector on) and ask:</p>
+    <div class="btn-row" style="margin-bottom:.6rem"><span class="kbd" id="ask">${esc(ask)}</span><button class="btn small" id="cp-ask">Copy</button></div>
+    <p class="small muted">${ungraded ? `${ungraded} submission(s) not graded yet. ` : ""}Grades appear here as Claude saves them; this page refreshes by itself.
+      Not connected yet? <a href="#/connect">Connect Claude</a>.</p>
+  </div>`;
 }
 
 /* ---------- tab 3: publish ---------- */
@@ -401,7 +485,7 @@ async function tabPublish({ courseId, workId, work }) {
       ${pending ? `<p class="small muted">Grades still waiting for your review are skipped.</p>` : ""}
       ${work?.app_created
         ? '<p class="small muted">This assignment was created by the app, so grades go in through the Classroom API as <b>drafts</b>. You still return them to students in Classroom.</p>'
-        : '<div class="notice warn">This assignment was created in Classroom, so Google doesn\'t let the app write its grades. Download the CSV below and enter the grades in Classroom, or run the browser publisher on your own computer (see README).</div>'}
+        : `<div class="notice warn">This assignment was created in Classroom, so Google doesn't let the app write its grades. Download the CSV below and enter the grades in Classroom${claudeApp() ? ", or ask Claude to enter them in your Classroom gradebook (it needs its browser tools, e.g. Claude in Chrome)" : ", or run the browser publisher on your own computer (see README)"}.</div>`}
       <div class="btn-row">
         <button class="btn" id="dry">Check first (dry run)</button>
         <button class="btn primary" id="live" ${work?.app_created ? "" : "disabled"}>Publish drafts</button>
@@ -446,7 +530,8 @@ async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   try {
     if (!$("#account").innerHTML) await loadAccount();
-    if (parts[0] === "c" && parts[2] === "a") await pageAssignment(parts[1], parts[3], parts[4] || "key");
+    if (parts[0] === "connect") await pageConnect();
+    else if (parts[0] === "c" && parts[2] === "a") await pageAssignment(parts[1], parts[3], parts[4] || "key");
     else if (parts[0] === "c") await pageAssignments(parts[1]);
     else await pageCourses();
   } catch (e) {

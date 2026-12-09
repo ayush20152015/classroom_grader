@@ -382,3 +382,8 @@ tr.open .chev { transform: rotate(90deg); color: var(--accent); }
   .tabs .lbl-long { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Claude app connector */
+.steps { margin: .2rem 0 .8rem; padding-left: 1.2rem; display: grid; gap: .45rem; }
+.kbd { display: inline-block; padding: .35rem .6rem; border-radius: 8px; background: var(--paper-2); border: 1px solid color-mix(in srgb, var(--ink-2) 18%, transparent); font-size: .9rem; }
+.account .btn { margin-right: .4rem; }
