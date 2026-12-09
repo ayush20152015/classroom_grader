@@ -233,3 +233,9 @@ def test_helper_download_runs_on_its_own(tmp_path):
     check = "import sys; sys.path.insert(0, sys.argv[1]); import app.publisher.browser_writer as b; print(b.publish_browser.__name__)"
     out = subprocess.run([sys.executable, "-I", "-c", check, str(pyz)], capture_output=True, text=True, cwd=tmp_path)
     assert out.returncode == 0 and "publish_browser" in out.stdout, out.stderr
+
+
+def test_index_loads_fresh_script_after_each_deploy():
+    r = client.get("/")
+    assert r.headers["cache-control"] == "no-cache"
+    assert '/static/app.js?v=' in r.text and '/static/styles.css?v=' in r.text
