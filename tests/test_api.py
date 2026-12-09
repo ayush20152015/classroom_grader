@@ -99,3 +99,48 @@ def test_approve_with_override_renormalizes():
 def test_live_publish_requires_dry_run_first():
     r = client.post("/publish", json={"course_id": "c1", "coursework_id": "w2", "mode": "live"})
     assert r.status_code == 409
+
+
+def test_publish_without_browser_lists_grades_to_enter(monkeypatch):
+    """On a server without Playwright (Render), Classroom-created assignments must not
+    fail: the job finishes with the grades to type into the gradebook, plus the CSV."""
+    from app.models import PublishJob
+    from app.publisher import jobs
+
+    class FakeClassroom:
+        def __init__(self, creds): pass
+        def get_coursework(self, course_id, coursework_id):
+            return {"id": coursework_id, "title": "Hand-made quiz"}  # not associatedWithDeveloper
+
+    monkeypatch.setattr(jobs, "ClassroomClient", FakeClassroom)
+    monkeypatch.setattr(jobs, "fresh", lambda c: c)
+    monkeypatch.setattr(jobs, "decrypt_credentials", lambda t: None)
+    monkeypatch.setattr(jobs, "browser_available", lambda: False)
+    monkeypatch.setattr(jobs, "publish_browser", lambda *a, **k: (_ for _ in ()).throw(AssertionError("browser used")))
+
+    with SessionLocal() as db:
+        uid = db.query(User).first().id
+        db.add_all([
+            Submission(id="pm1", course_id="c9", coursework_id="w9", student_id="u1", student_name="Asha Rao", status="turned_in"),
+            Submission(id="pm2", course_id="c9", coursework_id="w9", student_id="u2", student_name="Ben Okafor", status="turned_in"),
+        ])
+        db.flush()
+        common = dict(answer_key_id=1, max_marks=10, breakdown=[])  # SQLite doesn't enforce the FK
+        db.add_all([Grade(submission_id="pm1", score=9, normalized=0.9, approved=True, **common),
+                    Grade(submission_id="pm2", score=6, normalized=0.6, approved=False, **common)])
+        job = PublishJob(user_id=uid, course_id="c9", coursework_id="w9", mode="dry_run")
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    jobs.run_job(job_id)
+
+    r = client.get(f"/publish/{job_id}").json()
+    assert r["status"] == "done", r["error"]
+    assert r["method"] == "manual"
+    assert r["gradebook_url"].startswith("https://classroom.google.com/")
+    assert r["csv_url"]
+    by = {x["student"]: x for x in r["results"]}
+    assert by["Asha Rao"]["result"] == "enter_by_hand" and by["Asha Rao"]["score"] == 9
+    assert by["Ben Okafor"]["result"] == "skipped"
+    assert b"Asha Rao" in client.get(r["csv_url"]).content

@@ -505,7 +505,7 @@ async function tabPublish({ courseId, workId, work }) {
           if (!["queued", "running"].includes(job.status)) break;
           await new Promise((r) => setTimeout(r, 1500));
         }
-        renderJob(job);
+        renderJob(job, work);
       } catch (e) { toast(e.message, true); }
     });
   };
@@ -513,16 +513,33 @@ async function tabPublish({ courseId, workId, work }) {
   $("#live").onclick = run("live");
 }
 
-function renderJob(job) {
-  const badge = { ok: "ok", would_write: "info", skipped: "warn", mismatch: "bad", failed: "bad" };
+function manualPanel(job, work) {
+  const ask = `Enter the approved grades for "${work?.title ?? "this assignment"}" in my Classroom gradebook with Classroom Grader.`;
+  return `<div class="notice ok">Ready. Nothing was written to Classroom: type the grades below into the gradebook. They stay drafts until you press Return.</div>
+    <div class="btn-row" style="margin:.8rem 0">
+      <a class="btn small primary" href="${esc(job.gradebook_url)}" target="_blank" rel="noopener">Open Classroom gradebook ↗</a>
+      ${job.csv_url ? `<a class="btn small" href="${esc(job.csv_url)}">⬇ Download grades CSV</a>` : ""}
+    </div>
+    ${claudeApp() ? `<p class="small muted">Or let Claude type them in: in the Claude app with Claude in Chrome on, ask</p>
+      <div class="btn-row" style="align-items:center"><span class="kbd" id="mask">${esc(ask)}</span>
+      <button class="btn small" id="copyask">Copy</button></div>` : ""}
+    <div style="height:.8rem"></div>`;
+}
+
+function renderJob(job, work) {
+  const badge = { ok: "ok", would_write: "info", enter_by_hand: "info", skipped: "warn", mismatch: "bad", failed: "bad" };
+  const manual = job.method === "manual";
   $("#job").innerHTML = `
     ${job.status === "done" ? "" : `<div class="notice bad">${esc(job.status)}${job.error ? `: ${esc(job.error)}` : ""}</div>`}
-    ${job.status === "done" ? `<div class="notice ok">${job.mode === "live" ? "Draft grades written to Classroom. Return them to students from Classroom." : "Check finished. Nothing was written to Classroom."}</div>` : ""}
-    ${job.csv_url ? `<p><a class="btn small" href="${esc(job.csv_url)}">⬇ Download grades CSV</a></p>` : ""}
+    ${job.status === "done" && manual ? manualPanel(job, work) : ""}
+    ${job.status === "done" && !manual ? `<div class="notice ok">${job.mode === "live" ? "Draft grades written to Classroom. Return them to students from Classroom." : "Check finished. Nothing was written to Classroom."}</div>` : ""}
+    ${job.csv_url && !manual ? `<p><a class="btn small" href="${esc(job.csv_url)}">⬇ Download grades CSV</a></p>` : ""}
     ${job.results?.length ? `<div class="table-wrap"><table><thead><tr><th>Student</th><th>Score</th><th>Result</th></tr></thead><tbody>
       ${job.results.map((r) => `<tr><td>${who(r.student)}</td><td><span class="score"><span class="val">${fmt(r.score)}</span></span></td>
-        <td><span class="pill ${badge[r.result] ?? "info"}">${esc(r.result.replace("_", " "))}</span> <span class="small muted">${esc(r.detail)}</span></td></tr>`).join("")}
+        <td><span class="pill ${badge[r.result] ?? "info"}">${esc(r.result.replaceAll("_", " "))}</span> <span class="small muted">${esc(r.detail)}</span></td></tr>`).join("")}
       </tbody></table></div>` : ""}`;
+  const copy = $("#copyask");
+  if (copy) copy.onclick = () => navigator.clipboard.writeText($("#mask").textContent).then(() => toast("Copied"));
 }
 
 /* ---------- router ---------- */

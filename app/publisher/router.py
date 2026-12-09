@@ -9,6 +9,7 @@ from app.auth.router import current_user
 from app.db import get_db
 from app.models import PublishJob, User
 from app.publisher import jobs
+from app.publisher.browser_selectors import gradebook_url
 from app.storage import store
 
 router = APIRouter(prefix="/publish", tags=["publisher"])
@@ -55,6 +56,7 @@ def status(job_id: int, db: Session = Depends(get_db), user: User = Depends(curr
         "results": job.results,
         "error": job.error,
         "csv_url": f"/publish/{job.id}/csv" if job.csv_path else None,
+        "gradebook_url": gradebook_url(job.course_id),
     }
 
 

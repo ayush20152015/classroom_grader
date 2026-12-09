@@ -4,6 +4,7 @@ The browser path needs the one signed-in Chrome profile, so run it where that
 profile lives (your own computer); the API path runs on any worker.
 """
 
+import importlib.util
 import tempfile
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from app.models import Grade, Job, PublishJob, Submission, User
 from app.publisher.api_writer import publish_api
 from app.publisher.browser_writer import publish_browser
 from app.publisher.csv_export import write_csv
-from app.publisher.types import GradeToPublish, NeedsLogin
+from app.publisher.types import GradeToPublish, NeedsLogin, PublishResult
 from app.storage import store
 from app.submissions.classroom import ClassroomClient
 
@@ -25,6 +26,17 @@ from app.submissions.classroom import ClassroomClient
 def choose_method(coursework: dict) -> str:
     """API can only grade coursework created by this Google Cloud project."""
     return "api" if coursework.get("associatedWithDeveloper") else "browser"
+
+
+def browser_available() -> bool:
+    """The browser publisher needs Playwright (and a signed-in Chrome profile). Hosted
+    servers like Render have neither, and must never sign in to a teacher's Google."""
+    return importlib.util.find_spec("playwright") is not None
+
+
+def manual_results(grades: list[GradeToPublish]) -> list[PublishResult]:
+    return [PublishResult(g.submission_id, g.student, g.score, "enter_by_hand",
+                          "type this into the Classroom gradebook") for g in grades]
 
 
 def approved_grades(db: Session, coursework_id: str) -> tuple[list[GradeToPublish], list[str]]:
@@ -67,6 +79,8 @@ def run_job(job_id: int, queue_job_id: int | None = None):
         client = ClassroomClient(fresh(decrypt_credentials(user.encrypted_token)))
         cw = client.get_coursework(job.course_id, job.coursework_id)
         job.method = choose_method(cw)
+        if job.method == "browser" and not browser_available():
+            job.method = "manual"
 
         grades, held = approved_grades(db, job.coursework_id)
         out_dir = Path(tempfile.mkdtemp(prefix=f"publish_{job.id}_"))
@@ -77,6 +91,8 @@ def run_job(job_id: int, queue_job_id: int | None = None):
         dry = job.mode == "dry_run"
         if job.method == "api":
             results = publish_api(client, job.course_id, job.coursework_id, grades, dry)
+        elif job.method == "manual":
+            results = manual_results(grades)
         else:
             results = publish_browser(
                 job.course_id, cw["title"], grades, dry, out_dir,
