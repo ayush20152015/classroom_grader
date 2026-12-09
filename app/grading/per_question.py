@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.grading.grader import GradeOutcome, _outcome, _zero, grade
 from app.grading.prompts import render_rubric
+from app.grading.providers import GradingError
 from app.grading.questions import QuestionKey, label, question_key, questions_of
 from app.grading.references import reference_parts
 from app.grading.segmentation import pages_for, segment_submission, text_for
@@ -137,6 +138,9 @@ def grade_submission(db: Session, key: AnswerKey, sub: Submission, provider=None
     from app.grading.clustering import cluster_of, latest_run
     from app.grading.providers import get_provider
 
+    if sub.files_removed:
+        from app.grading.grader import FILES_REMOVED
+        raise GradingError(FILES_REMOVED)
     qs = questions_of(key)
     have = question_grades(db, key, sub.id)
     nothing = sub.status == "no_response" or (not (sub.text or "").strip() and not sub.file_paths)

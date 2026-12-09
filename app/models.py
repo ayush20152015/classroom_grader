@@ -50,6 +50,9 @@ class Submission(Base):
     content_hash: Mapped[str | None] = mapped_column(String, nullable=True)  # of the text + files, for caches
     # which pages / text answer which question (app/grading/segmentation.py)
     segments: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # the teacher removed the stored files to free space (app/storage_admin.py); fetch again to grade
+    files_removed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
 
 class Grade(Base):
@@ -241,3 +244,21 @@ class ReferenceChunk(Base):
     embedding_model: Mapped[str] = mapped_column(String, default="")
     vector: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class AssignmentInfo(Base):
+    """Names of assignments the app has seen, for the storage page (Classroom ids aren't readable)."""
+
+    __tablename__ = "assignment_info"
+    coursework_id: Mapped[str] = mapped_column(String, primary_key=True)
+    course_id: Mapped[str] = mapped_column(String, default="")
+    title: Mapped[str] = mapped_column(String, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class FileSize(Base):
+    """Bytes of each stored file, recorded when it is written (or measured once later)."""
+
+    __tablename__ = "file_sizes"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    bytes: Mapped[int] = mapped_column(Integer, default=0)

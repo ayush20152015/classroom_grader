@@ -99,6 +99,10 @@ question, not per student, so prompt caching keeps working). Not yet done agains
 services: Gemini embeddings on real student pages, and threshold calibration on real
 classes. Roll out as `shadow` first.
 
+Retrieval now also works per rubric criterion (the brief's section 5): reference pages are
+tagged with the criteria they support and grading sends the top `RAG_TOP_K` pages per
+criterion, ranked by the criterion (default, cache-friendly) or by the student's answer.
+
 ## 4. Evaluation plan
 
 - **Ground truth:** grades the teacher approved or changed are already stored

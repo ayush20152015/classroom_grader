@@ -106,6 +106,16 @@ Owner's goal: teachers who can't run commands sign in to the Render app, and **C
    answer key form with questions; connector tools take `question_id`. Retrieval is per
    question (not per student) on purpose, to keep prompt caching. Tested with fakes only.
 
+10. Owner asked for (a) the PDF's RAG, (b) score normalisation by similarity, (c) a way to
+    clear old assignments and a "storage almost full" warning. Branch `claude/rag-and-storage`:
+    (a) reference pages tagged with rubric criteria (`reference_chunks.criterion_ids`),
+    top `RAG_TOP_K` pages per criterion, `RAG_QUERY=criterion|answer`; (c) Storage page
+    (`app/storage_admin.py`, `/storage`, tables `assignment_info`, `file_sizes`, columns
+    `submissions.synced_at/files_removed`), banner at 80%, "Remove students' files" /
+    "Delete everything", grading refuses removed files. (b) NOT built: on the owner's own
+    data, members at similarity 0.97 scored 14–20, so scaling by similarity would be wrong;
+    the PDF forbids it too. Proposed criterion-level re-grading instead; waiting for the owner.
+
 ## Testing
 
 `pip install -e ".[dev]"` then `pytest -q`. Tests use SQLite and fake Classroom clients;

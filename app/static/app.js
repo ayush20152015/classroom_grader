@@ -2,7 +2,8 @@
    Routes:  #/                      your classes
             #/c/{course}            assignments in a class
             #/c/{course}/a/{work}   one assignment: answer key, grading, publish
-            #/connect               connect the Claude app (grading with Claude) */
+            #/connect               connect the Claude app (grading with Claude)
+            #/storage               how full storage is; remove old assignments' data */
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -107,8 +108,80 @@ const claudeApp = () => gradingMode === "claude_app";
 async function loadAccount() {
   const me = await api("/auth/me");
   gradingMode = me.grading_mode || "gemini";
-  $("#account").innerHTML = `${claudeApp() ? '<a class="btn small" href="#/connect">Connect Claude</a>' : ""}${avatar(me.email)}<span class="email">${esc(me.email)}</span><button class="btn small ghost" id="logout">Sign out</button>`;
+  $("#account").innerHTML = `<a class="btn small ghost" href="#/storage" id="storage-link">Storage</a>${claudeApp() ? '<a class="btn small" href="#/connect">Connect Claude</a>' : ""}${avatar(me.email)}<span class="email">${esc(me.email)}</span><button class="btn small ghost" id="logout">Sign out</button>`;
   $("#logout").onclick = async () => { await api("/auth/logout", { method: "POST" }); cache.courses = null; cache.assignments = {}; showLogin(); };
+}
+
+/* ---------- storage: how full it is, and removing old assignments' data ---------- */
+const mb = (b) => (b == null ? "–" : b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : `${(b / 1024 ** 2).toFixed(b < 10 * 1024 ** 2 ? 1 : 0)} MB`);
+const pct = (u) => Math.round((100 * u.used) / (u.limit || 1));
+
+let lastStorage = null;
+function storageBanner(s) {
+  const el = $("#storage-banner");
+  if (!el || !s) return;
+  lastStorage = s;
+  $("#storage-link")?.classList.toggle("alert", s.level !== "ok");
+  if (s.level === "ok" || location.hash.startsWith("#/storage")) { el.innerHTML = ""; return; }
+  const parts = [["database", "Database"], ["files", "File storage"]].filter(([k]) => s[k].level !== "ok")
+    .map(([k, n]) => `${n} is ${pct(s[k])}% full (${mb(s[k].used)} of ${mb(s[k].limit)})`);
+  el.innerHTML = `<div class="notice ${s.level === "full" ? "bad" : "warn"}"><b>Storage is almost full.</b> ${esc(parts.join("; "))}.
+    When it is full, fetching and grading stop working. <a href="#/storage">Remove assignments you have finished grading →</a></div>`;
+}
+async function checkStorage() {
+  try { storageBanner(await api("/storage/summary")); } catch { /* the banner is optional */ }
+}
+
+const meter = (label, u) => `
+  <div class="meter-row"><div class="meter-head"><b>${label}</b><span>${mb(u.used)} of ${mb(u.limit)} · ${pct(u)}%</span></div>
+    <div class="meter ${u.level}"><span style="width:${Math.min(100, pct(u))}%"></span></div></div>`;
+
+async function pageStorage() {
+  crumbs([{ label: "Classes", href: "#/" }, { label: "Storage" }]);
+  $("#view").innerHTML = `<div class="skeleton w60"></div><div class="skeleton tall"></div>`;
+  const s = await api("/storage");
+  storageBanner(s);
+  const ago = (t) => { if (!t) return "–"; const d = Math.floor((Date.now() - new Date(t)) / 864e5); return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`; };
+  const status = (a) => a.files_removed && !a.student_files_bytes ? '<span class="pill info">Files removed</span>'
+    : a.suggest_remove ? `<span class="pill warn">${a.published_at ? "Graded and sent" : `Not graded in ${s.idle_days}+ days`}</span>`
+    : a.turned_in && a.graded < a.turned_in ? '<span class="pill">Still grading</span>' : "";
+  const rows = s.assignments;
+  $("#view").innerHTML = `
+    <div class="page-head"><div><div class="eyebrow">Storage</div><h1>Stored data</h1>
+      <p class="muted" style="margin:0">Students' work is copied here from Classroom so it can be graded. Once an assignment is graded, you can remove its copies to make room. Nothing in Google Classroom is changed.</p></div></div>
+    <div class="card">${meter("Database", s.database)}${meter("File storage", s.files)}
+      ${s.files.unmeasured ? `<p class="small muted">Still measuring ${s.files.unmeasured} older files: reload in a moment for the full total.</p>` : ""}
+      <p class="small muted" style="margin-bottom:0">A warning shows at ${s.warn_pct}%. The limits are the free plans' sizes.</p></div>
+    <div class="card"><h2>Assignments</h2>
+      ${rows.length ? `<p class="small muted">Assignments marked in yellow are graded and haven't been used for a while (or their grades were sent to Classroom): they are the safe ones to clear first.</p>
+      <div class="table-wrap"><table><thead><tr><th>Assignment</th><th>Graded</th><th class="hide-sm">Last used</th><th>Size</th><th></th></tr></thead><tbody>
+      ${rows.map((a) => `<tr data-cw="${esc(a.coursework_id)}">
+        <td><div class="nm"><a href="#/c/${esc(a.course_id)}/a/${esc(a.coursework_id)}">${esc(a.title || `Assignment ${a.coursework_id}`)}</a></div>
+          <div class="small muted">${esc(a.course)}</div><div>${status(a)}</div></td>
+        <td>${a.graded} of ${a.turned_in}${a.approved ? `<div class="small muted">${a.approved} approved</div>` : ""}</td>
+        <td class="hide-sm">${ago(a.last_activity)}</td>
+        <td>${mb(a.student_files_bytes + a.other_files_bytes)} files<div class="small muted">~${mb(a.database_bytes)} database</div></td>
+        <td style="text-align:right;white-space:nowrap">
+          <button class="btn small ${a.suggest_remove ? "primary" : ""}" data-act="files" ${a.student_files_bytes ? "" : "disabled"}>Remove students' files</button>
+          <button class="btn small danger" data-act="all">Delete everything</button></td></tr>`).join("")}
+      </tbody></table></div>` : empty("🗂️", "Nothing stored yet", "Assignments you fetch or grade will show up here.")}</div>`;
+  document.querySelectorAll("tr[data-cw] button[data-act]").forEach((b) => (b.onclick = async (ev) => {
+    const a = rows.find((r) => r.coursework_id === b.closest("tr").dataset.cw);
+    const name = a.title || `Assignment ${a.coursework_id}`;
+    const msg = b.dataset.act === "files"
+      ? `Remove the students' files for "${name}"?\n\nGrades, feedback and the answer key are kept. To grade it again you would fetch the work from Classroom again.`
+      : `Delete EVERYTHING this app stored for "${name}"?\n\nThis removes the students' files, all grades and feedback, and the answer key. It cannot be undone. Grades already sent to Classroom stay in Classroom.`;
+    if (!confirm(msg)) return;
+    if (b.dataset.act === "all" && prompt(`Type DELETE to delete everything for "${name}".`) !== "DELETE") return;
+    let r;
+    try {
+      r = await busy(ev.currentTarget, "Removing…", () =>
+        api(`/storage/assignments/${encodeURIComponent(a.coursework_id)}?scope=${b.dataset.act}`, { method: "DELETE" }));
+    } catch (e) { toast(e.message, true); return; }
+    toast(`Freed ${mb(r.bytes_freed)} of files`);
+    cache.assignments = {};
+    await pageStorage();
+  }));
 }
 
 /* ---------- connect the Claude app ---------- */
@@ -739,11 +812,13 @@ function diagnosticsPanel(job) {
 async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   try {
-    if (!$("#account").innerHTML) await loadAccount();
+    if (!$("#account").innerHTML) { await loadAccount(); checkStorage(); }
     if (parts[0] === "connect") await pageConnect();
+    else if (parts[0] === "storage") await pageStorage();
     else if (parts[0] === "c" && parts[2] === "a") await pageAssignment(parts[1], parts[3], parts[4] || "key");
     else if (parts[0] === "c") await pageAssignments(parts[1]);
     else await pageCourses();
+    if (parts[0] !== "storage") storageBanner(lastStorage);
   } catch (e) {
     if (e.status !== 401) $("#view").innerHTML = `<div class="notice bad">${esc(e.message)}</div><p><a href="#/">Back to classes</a></p>`;
   }

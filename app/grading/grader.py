@@ -100,9 +100,15 @@ def _zero(key, reason: str) -> list[CriterionResult]:
     ]
 
 
+FILES_REMOVED = ("This student's files were removed from storage to free space: fetch the submissions "
+                 "from Classroom again before grading.")
+
+
 def grade(key, sub, provider: Provider | None = None, parts=None) -> GradeOutcome:
     """Grade one submission against `key` (an AnswerKey, or one question of it). parts:
     the model input (shared, student) when the caller built it, e.g. one question's pages."""
+    if getattr(sub, "files_removed", None):
+        raise GradingError(FILES_REMOVED)
     # Nothing to grade → 0 without asking the model.
     if sub.status == "no_response":
         return _outcome(key, _zero(key, "No submission"), [])

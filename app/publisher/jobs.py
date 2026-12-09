@@ -87,6 +87,8 @@ def run_job(job_id: int, queue_job_id: int | None = None):
         cw = client.get_coursework(job.course_id, job.coursework_id)
         job.method = choose_method(cw)
         job.assignment_title = cw.get("title", "")
+        from app.submissions.router import remember_titles
+        remember_titles(db, job.course_id, [cw])
         if job.method == "browser" and not browser_available():
             job.method = "helper"
 

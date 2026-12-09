@@ -13,6 +13,7 @@ from app.db import get_db
 from app.models import AnswerKey
 from app.schemas import Question, RubricItem
 from app.storage import store
+from app.storage_admin import remember_size
 from app.submissions.files import prepare_image
 
 router = APIRouter(tags=["answer-key"])
@@ -70,7 +71,9 @@ async def upload_answer_key(
                     p = prepare_image(p, Path(tmp) / "ready")
                 except OSError:
                     raise HTTPException(422, {"errors": [f"{f.filename} could not be opened as an image"]})
-            paths.append(store().put(f"answer_keys/{coursework_id}/{p.name}", p.read_bytes()))
+            data = p.read_bytes()
+            paths.append(store().put(f"answer_keys/{coursework_id}/{p.name}", data))
+            remember_size(db, paths[-1], len(data))
             if for_q:
                 file_questions[paths[-1]] = for_q
 

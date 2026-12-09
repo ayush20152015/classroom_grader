@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     rag_top_k: int = 3  # reference pages kept per rubric criterion (0 = send every page of the question)
     rag_query: str = "criterion"  # criterion (same pages for every student, cache-friendly) | answer
 
+    # storage page (app/storage_admin.py): free-tier sizes; a warning shows at storage_warn_pct
+    db_limit_mb: float = 500  # Neon free
+    files_limit_mb: float = 1024  # Supabase Storage free
+    storage_warn_pct: int = 80
+    storage_idle_days: int = 30  # assignments untouched this long are suggested for removal
+
     classroom_profile_dir: Path = Path("./classroom_profile")
     publish_output_dir: Path = Path("./publish_output")
 

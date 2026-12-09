@@ -44,6 +44,16 @@ class LocalStore:
     def exists(self, key: str) -> bool:
         return self._path(key).exists()
 
+    def size(self, key: str) -> int | None:
+        p = self._path(key)
+        return p.stat().st_size if p.exists() else None
+
+    def delete(self, keys: list[str]) -> None:
+        for k in keys:
+            p = self._path(k)
+            if p.exists():
+                p.unlink()
+
 
 class SupabaseStore:
     def __init__(self, url: str, service_key: str, bucket: str, transport: httpx.BaseTransport | None = None):
@@ -90,6 +100,29 @@ class SupabaseStore:
     def exists(self, key: str) -> bool:
         r = self.http.head(self._url(key))
         return r.status_code == 200
+
+    def size(self, key: str) -> int | None:
+        """Bytes stored under key; None if it isn't there or the size isn't reported."""
+        r = self.http.head(self._url(key))
+        if r.status_code != 200:
+            return None
+        n = r.headers.get("content-length")
+        if n is not None and n.isdigit() and int(n) > 0:
+            return int(n)
+        info = self.http.get(f"{self.base}/object/info/{self.bucket}/{key.lstrip('/')}")
+        if info.status_code == 200:
+            meta = info.json()
+            n = meta.get("size") or (meta.get("metadata") or {}).get("size")
+            return int(n) if n is not None else None
+        return None
+
+    def delete(self, keys: list[str]) -> None:
+        """Remove objects (missing ones are ignored), up to 1000 per request."""
+        keys = [k.lstrip("/") for k in keys]
+        for i in range(0, len(keys), 1000):
+            r = self.http.request("DELETE", f"{self.base}/object/{self.bucket}", json={"prefixes": keys[i:i + 1000]})
+            if r.status_code not in (200, 204, 404):
+                r.raise_for_status()
 
 
 @lru_cache

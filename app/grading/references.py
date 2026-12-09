@@ -147,6 +147,7 @@ def index_key(db: Session, key: AnswerKey, provider=None, embedder=None) -> list
     from app.grading.segmentation import method
     from app.grading.usage import record
     from app.storage import store
+    from app.storage_admin import remember_size
     from app.submissions.files import MAX_SIDE, is_blank, page_images
 
     st = get_settings()
@@ -159,6 +160,7 @@ def index_key(db: Session, key: AnswerKey, provider=None, embedder=None) -> list
         imgs, _ = page_images(path, max_side=MAX_SIDE, max_pages=st.reference_max_pages)
         for pi, (jpeg, w, h) in enumerate(imgs, 1):
             stored = store().put(f"answer_keys/{key.coursework_id}/pages/{key.id}-{fi}-{pi}.jpg", jpeg)
+            remember_size(db, stored, len(jpeg))
             c = ReferenceChunk(answer_key_id=key.id, kind="page", file_index=fi, page=pi, path=stored,
                                width=w, height=h, blank=is_blank(jpeg), question_ids=[], criterion_ids=[],
                                tagged_by="untagged", confidence="low")

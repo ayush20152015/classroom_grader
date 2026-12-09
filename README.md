@@ -294,6 +294,7 @@ On the Answer key tab, tick "This assignment has several questions", list them (
 
 - **Splitting answers by question** (`app/grading/segmentation.py`): typed answers are split at the labels ("Q1.", "2)", "Question 3:"). Pages are matched to questions by a cheap model call on small page images (`SEGMENT_METHOD=llm`, the default with an AI key), or by comparing page and question embeddings (`embedding`, used in Claude-app mode). A page the model is unsure about goes to every question it might belong to; a question with no page found, or a failed split, gets every page. If a question's chosen pages turn out to hold nothing, it is graded again with every page.
 - **Reference retrieval** (`app/grading/references.py`): when the key is saved, its reference files are split into pages and each page is tagged with its question (files attached to one question are tagged by you). Grading question 2 then sends only question 2's reference pages. The choice depends on the question only, never the student, so the prompt cache still works. `REFERENCE_TOKEN_BUDGET` (default 0 = off) caps reference tokens per question, dropping the pages least similar to the question first (needs embeddings).
+- **Retrieval by rubric criterion** (the RAG step, one question or several): each reference page is also tagged with the rubric criteria it is evidence for (a cheap model call, or embeddings in Claude-app mode). Grading sends the `RAG_TOP_K` best pages per criterion (default 3) instead of every page; pages that couldn't be told apart are kept, cover pages are dropped. Pages are ranked by similarity to the criterion (`RAG_QUERY=criterion`, the same for every student, so caching keeps working) or to the student's answer (`answer`, more precise but no caching). If the key isn't indexed yet, or tagging fails, every page is sent as before.
 - **Grading** (`app/grading/per_question.py`): one call per question with its criteria, reference pages and the student's pages; the question grades are combined into one grade, checked against the whole rubric. Each grade shows which pages were used per question. Similar-answer groups and reuse work per question.
 - **Claude app**: Claude grades one question at a time across students (`get_answer_key`, `read_submission`, `save_grade`, `grading_plan` and `save_verified_reuse` take `question_id`), so a chat holds one question's reference pages and students' pages for it.
 
@@ -303,6 +304,24 @@ On the Answer key tab, tick "This assignment has several questions", list them (
 | `SEGMENT_SIDE` | `768` | page size sent for matching pages to questions |
 | `REFERENCE_TOKEN_BUDGET` | `0` | per-question cap on reference-page tokens |
 | `REFERENCE_MAX_PAGES` | `40` | pages indexed per reference file |
+| `RAG_TOP_K` | `3` | reference pages kept per rubric criterion (`0` = every page) |
+| `RAG_QUERY` | `criterion` | rank pages by the criterion, or by the student's `answer` |
+
+### Storage page (keeping under the free limits)
+
+The free plans are small: Neon's database is 0.5 GB and Supabase Storage is 1 GB. Students' page images are the biggest thing stored, then embeddings. **Storage** (top right) shows how full both are and every assignment of your classes with its size, how much is graded and when it was last used. Assignments that are fully graded and either sent to Classroom or unused for `STORAGE_IDLE_DAYS` are marked as the ones to clear first.
+
+- **Remove students' files** deletes the copied pages and what was computed from them (embeddings, similar-answer groups, page splits). Grades, feedback and the answer key stay. Grading such a submission again is refused until its work is fetched from Classroom again.
+- **Delete everything** removes all this app stored for the assignment (files, grades, answer key, history). Grades already sent to Classroom stay there.
+
+A banner warns on every page from `STORAGE_WARN_PCT` (80%), and Claude mentions it when fetching. Nothing is removed while the assignment is being fetched, graded or published. File sizes are recorded as files are written; older files are measured once, the first time the page is opened.
+
+| Setting | Default | |
+|---|---|---|
+| `DB_LIMIT_MB` | `500` | your database plan's size |
+| `FILES_LIMIT_MB` | `1024` | your file storage plan's size |
+| `STORAGE_WARN_PCT` | `80` | when the warning shows |
+| `STORAGE_IDLE_DAYS` | `30` | unused this long → suggested for removal |
 
 ### Non-functional requirements
 

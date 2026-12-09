@@ -15,6 +15,7 @@ from app.grading.grader import GradingError
 from app.grading.providers import RateLimited
 from app.models import Job, Submission, User
 from app.storage import store
+from app.storage_admin import remember_size
 from app.submissions import files as subfiles
 from app.submissions.classroom import ClassroomClient, drive_file_ids, map_status
 from app.workqueue import Defer, defer_kind, handler, notify
@@ -74,12 +75,15 @@ def sync_one(db: Session, job: Job):
             skipped += sk
             for path in map(Path, ready):
                 key = f"submissions/{p['coursework_id']}/{s['id']}/{path.name}"
-                keys.append(store().put(key, path.read_bytes()))
+                data = path.read_bytes()
+                keys.append(store().put(key, data))
+                remember_size(db, key, len(data))
     row = db.get(Submission, s["id"]) or Submission(id=s["id"])
     row.course_id, row.coursework_id = p["course_id"], p["coursework_id"]
     row.student_id, row.student_name = s["userId"], p["name"]
     row.status, row.text = status, s.get("shortAnswerSubmission", {}).get("answer", "")
     row.file_paths, row.skipped_files = keys, skipped
+    row.synced_at, row.files_removed = datetime.now(timezone.utc), None
     db.add(row)
     db.commit()
     if get_settings().representative_grading in ("shadow", "on") and row.status != "no_response":

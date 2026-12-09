@@ -387,3 +387,18 @@ tr.open .chev { transform: rotate(90deg); color: var(--accent); }
 .steps { margin: .2rem 0 .8rem; padding-left: 1.2rem; display: grid; gap: .45rem; }
 .kbd { display: inline-block; padding: .35rem .6rem; border-radius: 8px; background: var(--paper-2); border: 1px solid color-mix(in srgb, var(--ink-2) 18%, transparent); font-size: .9rem; }
 .account .btn { margin-right: .4rem; }
+
+/* storage page */
+.banner-slot { padding-top: 0; padding-bottom: 0; animation: none; }
+.banner-slot:has(.notice) { padding-top: 1rem; }
+.banner-slot .notice { margin: 0; }
+.banner-slot .notice a { color: inherit; font-weight: 600; }
+#storage-link.alert { color: var(--warn); }
+#storage-link.alert::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: .35rem; display: inline-block; }
+.meter-row + .meter-row { margin-top: 1rem; }
+.meter-head { display: flex; justify-content: space-between; gap: 1rem; margin-bottom: .4rem; font-size: .92rem; }
+.meter-head span { color: var(--muted); }
+.meter { height: 10px; border-radius: 99px; background: var(--paper-2); overflow: hidden; }
+.meter > span { display: block; height: 100%; border-radius: inherit; background: var(--ok); }
+.meter.warn > span { background: var(--warn); }
+.meter.full > span { background: var(--bad); }

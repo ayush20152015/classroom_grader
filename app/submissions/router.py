@@ -15,8 +15,28 @@ def list_courses(creds=Depends(google_credentials)):
     return [{"id": c["id"], "name": c["name"]} for c in ClassroomClient(creds).courses()]
 
 
+def remember_titles(db: Session, course_id: str, works: list[dict]) -> None:
+    """Keep assignment names for the storage page (best effort)."""
+    from datetime import datetime, timezone
+    from app.models import AssignmentInfo
+    try:
+        have = {i.coursework_id: i for i in db.query(AssignmentInfo).filter(
+            AssignmentInfo.coursework_id.in_([w["id"] for w in works if w.get("id")]))}
+        for w in works:
+            if not w.get("id"):
+                continue
+            row = have.get(w["id"]) or AssignmentInfo(coursework_id=w["id"])
+            row.course_id, row.title, row.updated_at = course_id, w.get("title", ""), datetime.now(timezone.utc)
+            db.add(row)
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
 @router.get("/courses/{course_id}/assignments")
-def list_assignments(course_id: str, creds=Depends(google_credentials)):
+def list_assignments(course_id: str, creds=Depends(google_credentials), db: Session = Depends(get_db)):
+    works = ClassroomClient(creds).coursework(course_id)
+    remember_titles(db, course_id, works)
     return [
         {
             "id": w["id"],
@@ -25,7 +45,7 @@ def list_assignments(course_id: str, creds=Depends(google_credentials)):
             # True → created by this app, so the API can set grades (Service V)
             "app_created": w.get("associatedWithDeveloper", False),
         }
-        for w in ClassroomClient(creds).coursework(course_id)
+        for w in works
     ]
 
 

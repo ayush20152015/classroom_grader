@@ -134,6 +134,12 @@ def grade_all(req: BatchRequest, db: Session = Depends(get_db), user: User = Dep
     db.add(parent)
     db.commit()
     todo = subs.order_by(Submission.student_name).all()
+    if removed := [s.student_name for s in todo if s.files_removed]:
+        db.delete(parent)
+        db.commit()
+        raise HTTPException(409, f"Files for {len(removed)} student(s) were removed to free space "
+                                 f"({', '.join(removed[:3])}{'…' if len(removed) > 3 else ''}): fetch the "
+                                 "submissions from Classroom again first.")
     if req.submission_ids is not None:  # re-grade: start these over, question grades included
         db.query(QuestionGrade).filter(QuestionGrade.submission_id.in_([s.id for s in todo])).delete()
     runs = []

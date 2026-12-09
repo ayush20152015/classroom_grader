@@ -315,7 +315,19 @@ def fetch_submissions(course_id: str, coursework_id: str) -> dict:
             c.db, "sync", ref=coursework_id, label="fetch", user_id=c.user.id,
             payload={"course_id": course_id, "coursework_id": coursework_id},
         )
-        return {"job_id": job.id, "next": "call check_progress(job_id) every few seconds until status is done"}
+        out = {"job_id": job.id, "next": "call check_progress(job_id) every few seconds until status is done"}
+        try:
+            from app.storage_admin import summary
+            st = summary(c.db)
+        except Exception:
+            st = {"level": "ok"}
+        if st["level"] != "ok":
+            used = {k: round(100 * st[k]["used"] / (st[k]["limit"] or 1)) for k in ("database", "files")}
+            out["storage_warning"] = (
+                f"Storage is almost full (database {used['database']}%, files {used['files']}%). Tell the "
+                "teacher: when it is full, fetching and grading stop working. They can remove assignments "
+                "they have finished grading on the Storage page of the Classroom Grader web app.")
+        return out
 
 
 @mcp.tool(annotations=READ)
@@ -375,6 +387,9 @@ def read_submission(
             raise ToolError("Submission not found: call list_submissions (or fetch_submissions first)")
         if s.status == "no_response":
             return [f"{s.student_name} has not turned anything in."]
+        if s.files_removed:
+            raise ToolError(f"{s.student_name}'s files were removed from storage to free space. Run "
+                            "fetch_submissions to download them from Classroom again, then read this submission.")
         out: list = [f"STUDENT SUBMISSION: {s.student_name} (status: {s.status})"]
         if question_id is not None:
             res = _question_pages(c, s, question_id, DETAIL_SIDE[detail], sizes)
