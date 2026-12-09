@@ -101,10 +101,7 @@ def test_live_publish_requires_dry_run_first():
     assert r.status_code == 409
 
 
-def test_publish_without_browser_lists_grades_to_enter(monkeypatch):
-    """On a server without Playwright (Render), Classroom-created assignments must not
-    fail: the job finishes with the grades to type into the gradebook, plus the CSV."""
-    from app.models import PublishJob
+def _fake_classroom_jobs(monkeypatch):
     from app.publisher import jobs
 
     class FakeClassroom:
@@ -116,31 +113,123 @@ def test_publish_without_browser_lists_grades_to_enter(monkeypatch):
     monkeypatch.setattr(jobs, "fresh", lambda c: c)
     monkeypatch.setattr(jobs, "decrypt_credentials", lambda t: None)
     monkeypatch.setattr(jobs, "browser_available", lambda: False)
-    monkeypatch.setattr(jobs, "publish_browser", lambda *a, **k: (_ for _ in ()).throw(AssertionError("browser used")))
+    monkeypatch.setattr(jobs, "publish_browser", lambda *a, **k: (_ for _ in ()).throw(AssertionError("browser used on the server")))
+    return jobs
 
+
+def _seed_publish(course="c9", work="w9", prefix="pm", mode="dry_run"):
+    from app.models import PublishJob
     with SessionLocal() as db:
         uid = db.query(User).first().id
-        db.add_all([
-            Submission(id="pm1", course_id="c9", coursework_id="w9", student_id="u1", student_name="Asha Rao", status="turned_in"),
-            Submission(id="pm2", course_id="c9", coursework_id="w9", student_id="u2", student_name="Ben Okafor", status="turned_in"),
-        ])
-        db.flush()
-        common = dict(answer_key_id=1, max_marks=10, breakdown=[])  # SQLite doesn't enforce the FK
-        db.add_all([Grade(submission_id="pm1", score=9, normalized=0.9, approved=True, **common),
-                    Grade(submission_id="pm2", score=6, normalized=0.6, approved=False, **common)])
-        job = PublishJob(user_id=uid, course_id="c9", coursework_id="w9", mode="dry_run")
+        if db.get(Submission, f"{prefix}1") is None:
+            db.add_all([
+                Submission(id=f"{prefix}1", course_id=course, coursework_id=work, student_id="u1", student_name="Asha Rao", status="turned_in"),
+                Submission(id=f"{prefix}2", course_id=course, coursework_id=work, student_id="u2", student_name="Ben Okafor", status="turned_in"),
+            ])
+            db.flush()
+            common = dict(answer_key_id=1, max_marks=10, breakdown=[])  # SQLite doesn't enforce the FK
+            db.add_all([Grade(submission_id=f"{prefix}1", score=9, normalized=0.9, approved=True, **common),
+                        Grade(submission_id=f"{prefix}2", score=6, normalized=0.6, approved=False, **common)])
+        job = PublishJob(user_id=uid, course_id=course, coursework_id=work, mode=mode)
         db.add(job)
         db.commit()
-        job_id = job.id
+        return job.id
 
+
+def test_publish_on_server_waits_for_the_helper(monkeypatch):
+    """On a server without Playwright (Render), Classroom-created assignments don't
+    fail: the job waits for the helper, listing the grades and the CSV meanwhile."""
+    jobs = _fake_classroom_jobs(monkeypatch)
+    job_id = _seed_publish()
     jobs.run_job(job_id)
 
     r = client.get(f"/publish/{job_id}").json()
-    assert r["status"] == "done", r["error"]
-    assert r["method"] == "manual"
+    assert r["status"] == "waiting_for_helper", r["error"]
+    assert r["method"] == "helper"
     assert r["gradebook_url"].startswith("https://classroom.google.com/")
-    assert r["csv_url"]
     by = {x["student"]: x for x in r["results"]}
-    assert by["Asha Rao"]["result"] == "enter_by_hand" and by["Asha Rao"]["score"] == 9
+    assert by["Asha Rao"]["result"] == "waiting" and by["Asha Rao"]["score"] == 9
     assert by["Ben Okafor"]["result"] == "skipped"
     assert b"Asha Rao" in client.get(r["csv_url"]).content
+
+    client.post(f"/publish/{job_id}/cancel")  # a waiting job can be cancelled
+    assert client.get(f"/publish/{job_id}").json()["status"] == "cancelled"
+
+
+def test_helper_claims_publishes_and_reports(monkeypatch):
+    jobs = _fake_classroom_jobs(monkeypatch)
+    connector = client.post("/connector").json()["url"]
+
+    assert client.get("/helper/key").json() == {"connected": False, "online": False}
+    k = client.post("/helper/key").json()
+    key = k["key"]
+    assert key.startswith("cgh_") and key in k["mac"] and key in k["windows"]
+    assert client.get("/helper/install.sh").text.count("/helper/classroom-grader-helper.pyz") >= 2
+    assert "__SERVER__" not in client.get("/helper/install.ps1").text
+    # the connector link keeps working: different kinds of key
+    assert client.get("/connector").json()["connected"]
+    assert client.get("/helper/next", headers={"Authorization": "Bearer " + connector.rsplit("/", 1)[1]}).status_code == 401
+
+    auth = {"Authorization": f"Bearer {key}"}
+    assert client.get("/helper/next", headers={"Authorization": "Bearer cgh_nope"}).status_code == 401
+    assert client.get("/helper/ping", headers=auth).json()["email"] == "teacher@example.com"
+    assert client.get("/helper/key").json()["online"]
+
+    job_id = _seed_publish(course="c8", work="w8", prefix="hp")
+    jobs.run_job(job_id)
+    job = client.get("/helper/next", headers=auth).json()
+    assert job["job_id"] == job_id and job["assignment_title"] == "Hand-made quiz" and job["mode"] == "dry_run"
+    assert job["grades"] == [{"submission_id": "hp1", "student": "Asha Rao", "score": 9}]
+    assert client.get("/helper/next", headers=auth).status_code == 204  # claimed once
+    assert client.get(f"/publish/{job_id}").json()["status"] == "running"
+
+    res = [{"submission_id": "hp1", "student": "Asha Rao", "score": 9, "result": "would_write",
+            "detail": "cell found, currently 'empty'", "screenshot": "", "extra": "dropped"}]
+    assert client.post(f"/helper/jobs/{job_id}/result", headers=auth, json={"status": "done", "results": res}).json()["ok"]
+    r = client.get(f"/publish/{job_id}").json()
+    assert r["status"] == "done"
+    assert [x["result"] for x in r["results"]] == ["would_write", "skipped"]
+    assert "extra" not in r["results"][0]
+    # reporting twice is refused
+    assert client.post(f"/helper/jobs/{job_id}/result", headers=auth, json={"status": "done"}).status_code == 409
+
+    # a new key cuts off the old one
+    client.post("/helper/key")
+    client.delete("/connector")
+    assert client.get("/helper/ping", headers=auth).status_code == 401
+    client.delete("/helper/key")
+    assert client.get("/helper/key").json()["connected"] is False
+
+
+def test_helper_cannot_touch_other_teachers_jobs(monkeypatch):
+    from app.claude_app import keys
+    from app.models import PublishJob
+    jobs = _fake_classroom_jobs(monkeypatch)
+    job_id = _seed_publish(course="c7", work="w7", prefix="ot")
+    jobs.run_job(job_id)
+    with SessionLocal() as db:
+        other = User(email="other@example.com", encrypted_token="")
+        db.add(other)
+        db.commit()
+        other_key = keys.create(db, other, "helper")
+    auth = {"Authorization": f"Bearer {other_key}"}
+    assert client.get("/helper/next", headers=auth).status_code == 204
+    assert client.post(f"/helper/jobs/{job_id}/result", headers=auth, json={"status": "done"}).status_code == 404
+    with SessionLocal() as db:
+        assert db.get(PublishJob, job_id).status == "waiting_for_helper"
+        db.query(PublishJob).filter_by(id=job_id).update({"status": "cancelled"})  # don't leak into other tests
+        db.commit()
+
+
+def test_helper_download_runs_on_its_own(tmp_path):
+    """The .pyz must run with only the standard library (+ Playwright, imported lazily)."""
+    import subprocess
+    import sys
+    pyz = tmp_path / "helper.pyz"
+    pyz.write_bytes(client.get("/helper/classroom-grader-helper.pyz").content)
+    out = subprocess.run([sys.executable, "-I", str(pyz), "--help"], capture_output=True, text=True, cwd=tmp_path)
+    assert out.returncode == 0, out.stderr
+    assert "setup" in out.stdout and "run" in out.stdout
+    check = "import sys; sys.path.insert(0, sys.argv[1]); import app.publisher.browser_writer as b; print(b.publish_browser.__name__)"
+    out = subprocess.run([sys.executable, "-I", "-c", check, str(pyz)], capture_output=True, text=True, cwd=tmp_path)
+    assert out.returncode == 0 and "publish_browser" in out.stdout, out.stderr

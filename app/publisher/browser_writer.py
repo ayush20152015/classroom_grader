@@ -7,7 +7,6 @@ every cell after typing it.
 
 from pathlib import Path
 
-from app.config import get_settings
 from app.publisher import browser_selectors as sel
 from app.publisher.types import GradeToPublish, NeedsLogin, PublishResult
 
@@ -22,20 +21,21 @@ def publish_browser(
     shots_dir: Path,
     should_cancel=lambda: False,
     headless: bool = False,
+    profile_dir: Path | None = None,
 ) -> list[PublishResult]:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as e:
         raise RuntimeError('Playwright not installed: pip install -e ".[browser]" && playwright install chrome') from e
 
-    s = get_settings()
+    if profile_dir is None:  # on the app's own machine; the helper passes its own folder
+        from app.config import get_settings
+        profile_dir = get_settings().classroom_profile_dir
     shots_dir.mkdir(parents=True, exist_ok=True)
     results: list[PublishResult] = []
 
     with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(
-            str(s.classroom_profile_dir), headless=headless, channel="chrome"
-        )
+        ctx = open_profile(p, profile_dir, headless)
         try:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             page.goto(sel.gradebook_url(course_id))
@@ -81,6 +81,15 @@ def publish_browser(
         finally:
             ctx.close()
     return results
+
+
+def open_profile(p, profile_dir: Path, headless: bool = False):
+    """The saved, signed-in profile in Google Chrome, or in Playwright's Chromium when
+    Chrome isn't installed."""
+    try:
+        return p.chromium.launch_persistent_context(str(profile_dir), headless=headless, channel="chrome")
+    except Exception:
+        return p.chromium.launch_persistent_context(str(profile_dir), headless=headless)
 
 
 def _same(shown: str, score: float) -> bool:

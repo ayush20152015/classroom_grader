@@ -40,4 +40,4 @@ build-backend = "setuptools.build_meta"
 include = ["app*"]
 
 [tool.setuptools.package-data]
-app = ["static/*"]
+app = ["static/*", "publisher/helper_install.sh", "publisher/helper_install.ps1"]

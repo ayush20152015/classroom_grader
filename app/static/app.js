@@ -142,7 +142,9 @@ async function pageConnect() {
         <li>In Claude, say for example: <span class="kbd">Grade the "Newton quiz" assignment in Physics 9.</span></li>
         <li>Claude fetches the work, grades every student against your rubric and saves the grades here. Watch them arrive on the <b>Grade</b> tab, approve anything flagged, then publish.</li>
       </ol>
-    </div>`;
+    </div>
+    <div class="card" id="helper-card"></div>`;
+  helperCard();
   const make = async (ev) => {
     if (st.connected && !confirm("Make a new link? The current one will stop working in Claude until you update it there.")) return;
     await busy(ev.currentTarget, "Creating…", async () => {
@@ -470,9 +472,58 @@ function claudePanel(work, ungraded, key) {
   </div>`;
 }
 
+/* ---------- publisher helper (types grades into Classroom from the teacher's computer) ---------- */
+async function helperCard() {
+  const st = await api("/helper/key");
+  const state = st.online ? '<span class="pill ok">Running</span>'
+    : st.connected ? '<span class="pill warn">Not running</span>' : '<span class="pill info">Not set up</span>';
+  $("#helper-card").innerHTML = `
+    <h2>4. Write grades into Classroom ${state}</h2>
+    <p class="muted">For assignments created in Classroom, Google lets only a signed-in browser enter grades. The
+      <b>Classroom Grader helper</b> does that from your computer: it opens Chrome, types each approved grade into the
+      gradebook as a <b>draft</b> and checks it. It never presses Return and never sees your password.</p>
+    ${st.connected
+      ? `<p class="small muted">Set up${st.last_used_at ? `; last seen ${esc(new Date(st.last_used_at).toLocaleString())}` : ""}. To start it, double-click <b>Classroom Grader helper</b> on your Desktop and leave its window open while you publish.</p>`
+      : ""}
+    <div class="btn-row"><button class="btn ${st.connected ? "" : "primary"}" id="hk">${st.connected ? "Set it up again" : "Set up on this computer"}</button>
+      ${st.connected ? '<button class="btn danger" id="hrm">Remove</button>' : ""}</div>
+    <div id="helper-setup"></div>`;
+  $("#hk").onclick = async (ev) => {
+    if (st.connected && !confirm("Make a new helper key? The helper already set up stops working until you run the new command.")) return;
+    await busy(ev.currentTarget, "Creating…", async () => {
+      const k = await api("/helper/key", { method: "POST" });
+      const isWin = navigator.userAgent.includes("Windows");
+      const block = (id, title, how, cmd) => `
+        <h3 style="margin:1rem 0 .3rem">${title}</h3>
+        <p class="small muted" style="margin:0 0 .4rem">${how}</p>
+        <div class="btn-row"><input id="${id}" class="override" style="flex:1;min-width:16rem;font-family:monospace" readonly value="${esc(cmd)}">
+          <button class="btn small primary" data-copy="${id}">Copy</button></div>`;
+      const mac = block("cmd-mac", "Mac", "Open <b>Terminal</b> (press ⌘ Space, type Terminal, press Enter), paste this and press Enter:", k.mac);
+      const win = block("cmd-win", "Windows", "Open <b>PowerShell</b> (Start menu, type PowerShell, press Enter), paste this and press Enter:", k.windows);
+      $("#helper-setup").innerHTML = `
+        <div class="notice ok">Your setup command (it contains your helper key: don't share it):</div>
+        ${isWin ? win + mac : mac + win}
+        <ol class="steps" style="margin-top:1rem">
+          <li>It installs the helper (a few minutes the first time; it needs Python 3.10+, and says where to get it if missing).</li>
+          <li>A Chrome window opens: <b>sign in to your school Google account</b> once. It stays signed in for next time.</li>
+          <li>Leave the helper's window open. When you publish, it picks the job up within a few seconds.</li>
+          <li>Next time, start it with <b>Classroom Grader helper</b> on your Desktop.</li>
+        </ol>
+        <p class="small muted">Or ask Claude (in the Claude desktop app, with access to your computer) to run the command for you.</p>`;
+      $("#helper-setup").querySelectorAll("[data-copy]").forEach((b) => {
+        b.onclick = async () => { await navigator.clipboard.writeText($("#" + b.dataset.copy).value); toast("Copied"); };
+      });
+    });
+  };
+  if ($("#hrm")) $("#hrm").onclick = async () => {
+    if (!confirm("Remove the helper? It stops working on your computer.")) return;
+    await api("/helper/key", { method: "DELETE" }); toast("Removed"); helperCard();
+  };
+}
+
 /* ---------- tab 3: publish ---------- */
 async function tabPublish({ courseId, workId, work }) {
-  const rows = await api(`/grades/assignment/${workId}`);
+  const [rows, helper] = await Promise.all([api(`/grades/assignment/${workId}`), work?.app_created ? null : api("/helper/key")]);
   const approved = rows.filter((r) => r.score != null && r.approved).length;
   const pending = rows.filter((r) => r.score != null && !r.approved).length;
   $("#tab").innerHTML = `
@@ -485,10 +536,12 @@ async function tabPublish({ courseId, workId, work }) {
       ${pending ? `<p class="small muted">Grades still waiting for your review are skipped.</p>` : ""}
       ${work?.app_created
         ? '<p class="small muted">This assignment was created by the app, so grades go in through the Classroom API as <b>drafts</b>. You still return them to students in Classroom.</p>'
-        : `<div class="notice warn">This assignment was created in Classroom, so Google doesn't let the app write its grades. Download the CSV below and enter the grades in Classroom${claudeApp() ? ", or ask Claude to enter them in your Classroom gradebook (it needs its browser tools, e.g. Claude in Chrome)" : ", or run the browser publisher on your own computer (see README)"}.</div>`}
+        : helper?.online
+          ? '<div class="notice ok">This assignment was created in Classroom, so the <b>Classroom Grader helper</b> on your computer (running now) types the grades into the gradebook as <b>drafts</b>. You still return them to students in Classroom.</div>'
+          : `<div class="notice warn">This assignment was created in Classroom, so the grades are typed into the gradebook by the <b>Classroom Grader helper</b> on your computer, and it isn't running. ${helper?.connected ? "Double-click <b>Classroom Grader helper</b> on your Desktop" : '<a href="#/connect">Set it up</a> (once)'}; jobs wait here until it starts.</div>`}
       <div class="btn-row">
         <button class="btn" id="dry">Check first (dry run)</button>
-        <button class="btn primary" id="live" ${work?.app_created ? "" : "disabled"}>Publish drafts</button>
+        <button class="btn primary" id="live">Publish drafts</button>
       </div>
       <div id="job" style="margin-top:1rem"></div>
     </div>`;
@@ -501,8 +554,11 @@ async function tabPublish({ courseId, workId, work }) {
         let job;
         for (;;) {
           job = await api(`/publish/${job_id}`);
-          $("#job").innerHTML = `<div id="progress"><span class="spinner"></span> ${job.status === "queued" ? "Waiting for a worker…" : "Working…"}</div>`;
-          if (!["queued", "running"].includes(job.status)) break;
+          if (!$("#job")) return;  // the teacher left the page
+          if (job.status === "waiting_for_helper") renderWaiting(job, work);
+          else ($("#job").dataset.waiting = "", $("#job").innerHTML = `<div id="progress"><span class="spinner"></span> ${job.status === "queued" ? "Waiting for a worker…"
+            : job.method === "helper" ? "The helper is typing the grades into Classroom (watch its Chrome window)…" : "Working…"}</div>`);
+          if (!["queued", "running", "waiting_for_helper"].includes(job.status)) break;
           await new Promise((r) => setTimeout(r, 1500));
         }
         renderJob(job, work);
@@ -513,33 +569,44 @@ async function tabPublish({ courseId, workId, work }) {
   $("#live").onclick = run("live");
 }
 
-function manualPanel(job, work) {
+function renderWaiting(job, work) {
+  if ($("#job").dataset.waiting === String(job.job_id)) return;  // don't close "enter them yourself" while polling
+  $("#job").dataset.waiting = job.job_id;
   const ask = `Enter the approved grades for "${work?.title ?? "this assignment"}" in my Classroom gradebook with Classroom Grader.`;
-  return `<div class="notice ok">Ready. Nothing was written to Classroom: type the grades below into the gradebook. They stay drafts until you press Return.</div>
-    <div class="btn-row" style="margin:.8rem 0">
-      <a class="btn small primary" href="${esc(job.gradebook_url)}" target="_blank" rel="noopener">Open Classroom gradebook ↗</a>
-      ${job.csv_url ? `<a class="btn small" href="${esc(job.csv_url)}">⬇ Download grades CSV</a>` : ""}
-    </div>
-    ${claudeApp() ? `<p class="small muted">Or let Claude type them in: in the Claude app with Claude in Chrome on, ask</p>
-      <div class="btn-row" style="align-items:center"><span class="kbd" id="mask">${esc(ask)}</span>
-      <button class="btn small" id="copyask">Copy</button></div>` : ""}
-    <div style="height:.8rem"></div>`;
+  $("#job").innerHTML = `<div id="progress"><span class="spinner"></span> Waiting for the <b>Classroom Grader helper</b> on your computer.
+      Start it with <b>Classroom Grader helper</b> on your Desktop (or <a href="#/connect">set it up</a>); it picks this up within seconds.</div>
+    <details style="margin-top:.8rem"><summary class="small">Or enter them yourself</summary>
+      <div class="btn-row" style="margin:.8rem 0">
+        <a class="btn small" href="${esc(job.gradebook_url)}" target="_blank" rel="noopener">Open Classroom gradebook ↗</a>
+        ${job.csv_url ? `<a class="btn small" href="${esc(job.csv_url)}">⬇ Download grades CSV</a>` : ""}
+      </div>
+      ${claudeApp() ? `<p class="small muted">or ask Claude with Claude in Chrome on: <span class="kbd">${esc(ask)}</span></p>` : ""}
+      ${resultsTable(job)}
+    </details>`;
+}
+
+function resultsTable(job) {
+  const badge = { ok: "ok", would_write: "info", waiting: "info", skipped: "warn", mismatch: "bad", failed: "bad" };
+  return job.results?.length ? `<div class="table-wrap"><table><thead><tr><th>Student</th><th>Score</th><th>Result</th></tr></thead><tbody>
+      ${job.results.map((r) => `<tr><td>${who(r.student)}</td><td><span class="score"><span class="val">${fmt(r.score)}</span></span></td>
+        <td><span class="pill ${badge[r.result] ?? "info"}">${esc(r.result.replaceAll("_", " "))}</span> <span class="small muted">${esc(r.detail)}</span></td></tr>`).join("")}
+      </tbody></table></div>` : "";
 }
 
 function renderJob(job, work) {
-  const badge = { ok: "ok", would_write: "info", enter_by_hand: "info", skipped: "warn", mismatch: "bad", failed: "bad" };
-  const manual = job.method === "manual";
+  const helper = job.method === "helper";
+  $("#job").dataset.waiting = "";
+  const problem = {
+    needs_login: "The helper's Google sign-in has expired. Sign in again in the Chrome window it opened, then run this again.",
+    cancelled: "Cancelled.",
+  }[job.status];
   $("#job").innerHTML = `
-    ${job.status === "done" ? "" : `<div class="notice bad">${esc(job.status)}${job.error ? `: ${esc(job.error)}` : ""}</div>`}
-    ${job.status === "done" && manual ? manualPanel(job, work) : ""}
-    ${job.status === "done" && !manual ? `<div class="notice ok">${job.mode === "live" ? "Draft grades written to Classroom. Return them to students from Classroom." : "Check finished. Nothing was written to Classroom."}</div>` : ""}
-    ${job.csv_url && !manual ? `<p><a class="btn small" href="${esc(job.csv_url)}">⬇ Download grades CSV</a></p>` : ""}
-    ${job.results?.length ? `<div class="table-wrap"><table><thead><tr><th>Student</th><th>Score</th><th>Result</th></tr></thead><tbody>
-      ${job.results.map((r) => `<tr><td>${who(r.student)}</td><td><span class="score"><span class="val">${fmt(r.score)}</span></span></td>
-        <td><span class="pill ${badge[r.result] ?? "info"}">${esc(r.result.replaceAll("_", " "))}</span> <span class="small muted">${esc(r.detail)}</span></td></tr>`).join("")}
-      </tbody></table></div>` : ""}`;
-  const copy = $("#copyask");
-  if (copy) copy.onclick = () => navigator.clipboard.writeText($("#mask").textContent).then(() => toast("Copied"));
+    ${job.status === "done" ? `<div class="notice ok">${job.mode === "live"
+        ? `Draft grades written to Classroom${helper ? " by the helper" : ""}. Return them to students from Classroom.`
+        : `Check finished${helper ? ": the helper found the gradebook cells below" : ""}. Nothing was written to Classroom.`}</div>`
+      : `<div class="notice bad">${esc(problem ?? job.status)}${job.error && !problem ? `: ${esc(job.error)}` : ""}</div>`}
+    ${job.csv_url ? `<p><a class="btn small" href="${esc(job.csv_url)}">⬇ Download grades CSV</a></p>` : ""}
+    ${resultsTable(job)}`;
 }
 
 /* ---------- router ---------- */

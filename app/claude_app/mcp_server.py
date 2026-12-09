@@ -29,6 +29,7 @@ from app.grading.prompts import render_rubric
 from app.models import Grade, Job, PublishJob, Submission, User
 from app.publisher import jobs as publish_jobs
 from app.publisher.browser_selectors import gradebook_url
+from app.publisher.helper_api import helper_online
 from app.schemas import CriterionResult
 from app.submissions.classroom import ClassroomClient
 from app.submissions.files import read_file
@@ -372,7 +373,8 @@ def send_grades_to_classroom(
         client = c.classroom()
         cw = client.get_coursework(course_id, coursework_id)
         grades, held = publish_jobs.approved_grades(c.db, coursework_id)
-        if publish_jobs.choose_method(cw) != "api":
+        helper = publish_jobs.choose_method(cw) != "api"
+        if helper and not helper_online(c.db, c.user):
             return {
                 "method": "gradebook",
                 "why": "This assignment was created in Classroom, so Google lets only a person enter its grades.",
@@ -384,6 +386,9 @@ def send_grades_to_classroom(
                           "type the score and press Enter (this saves a draft). Re-read each cell. Never press Return. "
                           "Or download the CSV from the web app's Publish tab."),
                 "web_app": _web(f"/c/{course_id}/a/{coursework_id}/publish"),
+                "publisher_helper": ("Not running. To have grades typed into Classroom automatically, the teacher "
+                                     "starts the 'Classroom Grader helper' on their computer (set up once on the "
+                                     "web app's Connect Claude page), then asks again."),
             }
         if mode == "live" and not c.db.query(PublishJob).filter_by(
                 coursework_id=coursework_id, mode="dry_run", status="done").first():
@@ -397,11 +402,12 @@ def send_grades_to_classroom(
     while time.monotonic() < deadline:
         with _Ctx() as c:
             job = c.db.get(PublishJob, job_id)
-            if job.status not in ("queued", "running"):
-                return {"method": "api", "mode": mode, "status": job.status, "error": job.error,
+            if job.status not in ("queued", "running", "waiting_for_helper"):
+                return {"method": job.method, "mode": mode, "status": job.status, "error": job.error,
                         "results": job.results}
         time.sleep(1.5)
-    return {"method": "api", "mode": mode, "status": "still running",
+    return {"method": "helper" if helper else "api", "mode": mode, "status": "still running",
+            "note": "The publisher helper is typing grades into Classroom; results appear on the Publish tab." if helper else "",
             "see": _web(f"/c/{course_id}/a/{coursework_id}/publish")}
 
 

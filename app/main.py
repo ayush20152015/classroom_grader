@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.db import init_db
 from app.jobs_api import router as jobs_router
 from app.grading.router import router as grading_router
+from app.publisher.helper_api import router as helper_router
 from app.publisher.router import router as publisher_router
 from app.submissions.router import router as submissions_router
 from app.workqueue import start_workers
@@ -41,6 +42,7 @@ app.include_router(grading_router)      # Service IV
 app.include_router(publisher_router)    # Service V
 app.include_router(jobs_router)         # background job progress
 app.include_router(connector_router)    # Claude app connector setup
+app.include_router(helper_router)       # publisher helper on the teacher's computer
 app.mount("/mcp", ConnectorGate())      # the Claude app connector itself: /mcp/<secret>
 
 

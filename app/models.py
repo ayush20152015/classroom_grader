@@ -68,6 +68,7 @@ class ConnectorKey(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     token_hash: Mapped[str] = mapped_column(String, unique=True)
+    kind: Mapped[str | None] = mapped_column(String, nullable=True)  # connector (None) | helper
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -79,9 +80,11 @@ class PublishJob(Base):
     course_id: Mapped[str] = mapped_column(String)
     coursework_id: Mapped[str] = mapped_column(String)
     mode: Mapped[str] = mapped_column(String)  # dry_run | live
-    method: Mapped[str] = mapped_column(String, default="")  # api | browser
+    method: Mapped[str] = mapped_column(String, default="")  # api | browser | helper
     status: Mapped[str] = mapped_column(String, default="queued")
-    # queued | running | done | failed | needs_login | cancelled
+    # queued | running | waiting_for_helper | done | failed | needs_login | cancelled
+    assignment_title: Mapped[str | None] = mapped_column(String, nullable=True)  # gradebook column
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     results: Mapped[list] = mapped_column(JSON, default=list)
     csv_path: Mapped[str] = mapped_column(String, default="")
     error: Mapped[str] = mapped_column(Text, default="")

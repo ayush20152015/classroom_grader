@@ -38,12 +38,36 @@ For the teacher:
    Claude fetches the work from Classroom, reads every page, grades against the rubric
    and saves each grade (with feedback) here. The **Grade** tab updates live.
 5. Approve anything flagged, then **Publish**. Assignments created by this app get
-   draft grades through the Classroom API. For assignments created in Classroom, use
-   the CSV, or ask Claude in Chrome to type the grades into the gradebook.
+   draft grades through the Classroom API. Assignments created in Classroom get them
+   through the publisher helper (below), or by hand from the CSV.
 
 The connector tools are: list classes and assignments, read the answer key, fetch and
 read submissions, save, list and approve grades, and send grades to Classroom (a dry
 run first, then live). Grades are always drafts; nothing is returned to students.
+
+### The publisher helper (assignments created in Classroom)
+
+Google lets only a signed-in browser grade assignments that were created in Classroom
+itself, and a hosted server must never hold a teacher's Google sign-in. So those publish
+jobs wait (`waiting_for_helper`) for the **Classroom Grader helper**, a small Playwright
+worker on the teacher's own computer:
+
+- Set up once on the **Connect Claude** page: **Set up on this computer** shows one
+  command for Mac (Terminal) or Windows (PowerShell). It needs Python 3.10+, installs
+  Playwright into `~/.classroom-grader-helper`, puts a **Classroom Grader helper**
+  shortcut on the Desktop and starts the helper.
+- On first start a Chrome window opens and the teacher signs in to their school Google
+  account by hand (the helper never sees the password). The session stays in the
+  helper's own Chrome profile on that computer.
+- While its window is open, it asks the app for publish jobs every few seconds over
+  HTTPS (with its own `cgh_…` key, separate from the connector link), types each
+  approved grade into the gradebook as a draft, re-reads the cell, never presses Return,
+  and reports back. The Publish tab shows the results.
+- Code: `app/publisher/helper_api.py` (server), `app/publisher/helper_client.py` (the
+  helper, served as `/helper/classroom-grader-helper.pyz` together with
+  `browser_writer.py` / `browser_selectors.py`), `helper_install.sh` / `.ps1`.
+- Google's gradebook page is undocumented: check the selectors in
+  `app/publisher/browser_selectors.py` with a dry run before the first live run.
 
 The link works like a password: it lets Claude act as that teacher in this app.
 Creating a new link replaces the old one, and **Disconnect** revokes it. Only a hash
