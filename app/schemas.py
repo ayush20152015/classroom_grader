@@ -43,3 +43,17 @@ class CriterionResult(BaseModel):
 
 class ScoreResult(BaseModel):
     criteria: list[CriterionResult]
+
+
+class CriterionVerdict(BaseModel):
+    """Verification of one cluster member against its representative, per criterion."""
+
+    criterion_id: str
+    # same = this answer has the same rubric-relevant content as the representative for
+    # this criterion (steps, signs, constants, units, conclusions, diagram meaning)
+    verdict: Literal["same", "different", "unsure"]
+    note: str = ""  # what was compared, or what differs (quote the student)
+
+
+class VerifyResult(BaseModel):
+    criteria: list[CriterionVerdict]

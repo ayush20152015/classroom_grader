@@ -314,6 +314,8 @@ function detailHtml(r) {
   if (r.score == null) return '<p class="muted">Not graded yet.</p>';
   return `<div class="detail">
     ${r.feedback ? `<div class="notice ok">Feedback for the student: ${esc(r.feedback)}</div>` : ""}
+    ${r.grading_mode === "verified_reuse" ? `<div class="notice info">Same marks as a similar answer (${esc(nameOf(r.representative_submission_id))}), after checking every criterion. Change the score if you disagree.</div>` : ""}
+    ${r.shadow ? `<div class="small muted">Trial run: reusing the similar answer's marks would ${r.shadow.would_reuse ? `have given ${fmt(r.shadow.proposed_score)}` : "not have been allowed"} (${esc(r.shadow.why)}).</div>` : ""}
     ${r.review_reasons?.length ? `<div class="notice warn">Why it needs review:<ul>${r.review_reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
     ${r.breakdown.map((c) => `<div class="crit">
       <div class="mk">${fmt(c.awarded)}</div>
@@ -332,6 +334,9 @@ function detailHtml(r) {
     </div></div>`;
 }
 
+let names = {};
+const nameOf = (id) => names[id] || "another student";
+
 async function tabGrade({ courseId, workId, work, show }) {
   let key = null;
   try { key = await api(`/courses/${courseId}/assignments/${workId}/answer-key`); } catch (e) { if (e.status !== 404) throw e; }
@@ -340,6 +345,7 @@ async function tabGrade({ courseId, workId, work, show }) {
   const review = graded.filter((r) => !r.approved);
   const avg = graded.length ? graded.reduce((a, r) => a + r.score, 0) / graded.length : null;
   const ungraded = rows.filter((r) => r.score == null);
+  names = Object.fromEntries(rows.map((r) => [r.submission_id, r.student]));
 
   $("#tab").innerHTML = `
     ${key ? "" : '<div class="notice warn">Save an answer key first (step 1). Grading needs it.</div>'}
@@ -360,6 +366,7 @@ async function tabGrade({ courseId, workId, work, show }) {
       <div id="progress"></div>
     </div>
     ${claudeApp() ? claudePanel(work, ungraded.length, key) : ""}
+    <div id="similar"></div>
     <div class="card">${rows.length ? `<div class="table-wrap">
       <table><thead><tr><th>Student</th><th class="hide-sm">Status</th><th class="hide-sm">Files</th><th>Grade</th><th></th></tr></thead><tbody id="rows">
       ${rows.map((r, i) => `<tr class="clickable" data-i="${i}"><td>${who(r.student)}</td><td class="hide-sm">${STATUS[r.status] ?? esc(r.status)}</td>
@@ -455,9 +462,57 @@ async function tabGrade({ courseId, workId, work, show }) {
     }, 8000);
   }
 
+  similarPanel(workId, key, show).catch(() => {});
+
   // Pick up a job that was still running when the page was left.
   const pending = JSON.parse(sessionStorage.getItem(`job:${workId}`) || "null");
   if (pending) watch(pending.jobId, pending.verb);
+}
+
+/* ---------- similar answers (REPRESENTATIVE_GRADING=shadow|on) ---------- */
+async function similarPanel(workId, key, show) {
+  const g = await api(`/grouping/${workId}`);
+  const box = $("#similar");
+  const u = g.usage || {};
+  const usageLine = u.total && u.total.input_tokens
+    ? `<p class="small muted">Tokens used on this assignment: ${fmt(u.total.input_tokens)} in, ${fmt(u.total.output_tokens)} out${Object.values(u.by_step || {}).some((x) => x.estimated) ? " (partly estimated)" : ""}${u.tokens_per_graded_submission ? ` · about ${fmt(u.tokens_per_graded_submission)} per graded student` : ""}.</p>` : "";
+  if (!box) return;
+  if (g.mode === "off") { box.innerHTML = usageLine ? `<div class="card">${usageLine}</div>` : ""; return; }
+  const run = g.run;
+  const ev = run?.evaluation;
+  const person = (m) => `${esc(m.student)}${m.score == null ? "" : ` <span class="muted small">${fmt(m.score)}${m.grading_mode === "verified_reuse" ? " ✓same" : ""}</span>`}`;
+  box.innerHTML = `<div class="card">
+    <h2>Similar answers</h2>
+    <p class="muted">Groups students whose answers look alike. One answer per group is graded in full; each other answer is
+      checked against it criterion by criterion and ${g.mode === "on" ? "gets the same marks only if every criterion matches; otherwise it is graded in full" : "is still graded in full (trial mode: we only record what reuse would have done)"}.</p>
+    <div class="btn-row" style="margin-bottom:.6rem">
+      <button class="btn" id="find-similar" ${key ? "" : "disabled"}>Find similar answers</button>
+      <span class="small muted">${g.embedded} of ${g.submissions} answers analysed</span>
+    </div>
+    ${run ? `<p class="small muted">${run.clusters.length} group(s), ${run.outliers.length} answer(s) graded on their own.</p>
+      ${run.clusters.map((c) => `<details><summary><b>Group ${esc(c.cluster_id)}</b> · ${c.members.length} students · graded in full: ${esc(c.representative.student)}</summary>
+        <ul>${c.members.map((m) => `<li>${person(m)} <span class="muted small">similarity ${fmt(m.similarity)}</span></li>`).join("")}</ul></details>`).join("")}
+      ${run.outliers.length ? `<details><summary>Graded on their own (${run.outliers.length})</summary><ul>${run.outliers.map((o) => `<li>${person(o)} <span class="muted small">${esc(o.reason)}</span></li>`).join("")}</ul></details>` : ""}
+      ${ev && (ev.members_compared || ev.reused_grades || ev.shadow_would_reuse) ? `<p class="small muted">Check against your approved grades:
+        ${ev.cluster_purity != null ? `same total as the group's graded answer ${fmt(ev.cluster_purity * 100)}%` : ""}
+        ${ev.false_equivalence_rate != null ? ` · reused marks you changed ${fmt(ev.false_equivalence_rate * 100)}%` : ""}
+        ${ev.shadow_false_equivalence_rate != null ? ` · trial: reuse would have been wrong ${fmt(ev.shadow_false_equivalence_rate * 100)}%` : ""}</p>` : ""}`
+      : '<p class="small muted">No groups yet. Fetch the submissions, then click <b>Find similar answers</b>. Grading then uses the groups automatically.</p>'}
+    ${usageLine}
+  </div>`;
+  $("#find-similar").onclick = (ev) => busy(ev.target, "Analysing…", async () => {
+    const r = await api(`/grouping/${workId}/embed`, { method: "POST" });
+    if (r.queued) {
+      for (let i = 0; i < 120; i++) {
+        const now = await api(`/grouping/${workId}`);
+        $("#find-similar").nextElementSibling.textContent = `${now.embedded} of ${now.submissions} answers analysed`;
+        if (now.embedded >= now.submissions) break;
+        await new Promise((res) => setTimeout(res, 3000));
+      }
+    }
+    await api(`/grouping/${workId}/cluster`, { json: {} });
+    toast("Grouped similar answers"); await show("grade");
+  }).catch((e) => toast(e.message, true));
 }
 
 function claudePanel(work, ungraded, key) {

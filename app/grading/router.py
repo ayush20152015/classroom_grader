@@ -8,8 +8,12 @@ from app.answer_key.router import latest_key
 from app.auth.router import current_user
 from app.config import get_settings
 from app.db import get_db
+from app.grading.clustering import latest_run
 from app.grading.grader import GradingError, grade
 from app.grading.normalize import normalized_score
+from app.grading.prompts import PROMPT_VERSION
+from app.grading.usage import record as record_usage
+from app.grading.usage import summary as usage_summary
 from app.models import AnswerKey, Grade, Job, Submission, User
 
 router = APIRouter(prefix="/grades", tags=["grading"], dependencies=[Depends(current_user)])
@@ -33,20 +37,42 @@ def _serialize(g: Grade, sub: Submission) -> dict:
         "approved": g.approved,
         "model": g.model or "",
         "feedback": g.feedback or "",
+        "grading_mode": g.grading_mode or "individual",
+        "cluster_id": g.cluster_id,
+        "representative_submission_id": g.representative_submission_id,
+        "verification": g.verification,
+        "shadow": g.shadow,
+        "teacher_changed": bool(g.teacher_changed),
     }
 
 
-def grade_one(db: Session, key, sub: Submission) -> Grade:
-    o = grade(key, sub)
+def save_outcome(db: Session, key, sub: Submission, o, **provenance) -> Grade:
+    """Store a grade with where it came from. provenance: grading_mode, cluster_run_id,
+    cluster_id, representative_submission_id, verification, shadow, feedback."""
     g = db.query(Grade).filter_by(submission_id=sub.id).one_or_none() or Grade(submission_id=sub.id)
     g.answer_key_id = key.id
     g.score, g.max_marks, g.normalized = o.score, o.max_marks, o.normalized
     g.breakdown, g.needs_review, g.review_reasons = o.breakdown, o.needs_review, o.review_reasons
     g.model = o.model
     g.approved = not o.needs_review  # clean grades are auto-approved; flagged ones wait for the teacher
+    g.model_score, g.teacher_changed = o.score, False
+    g.prompt_version = PROMPT_VERSION
+    g.usage = o.usage.as_dict() if getattr(o, "usage", None) and o.usage.calls else None
+    g.grading_mode = provenance.pop("grading_mode", "individual")
+    for k in ("cluster_run_id", "cluster_id", "representative_submission_id", "verification", "shadow", "feedback"):
+        if k in provenance:
+            setattr(g, k, provenance.pop(k))
+    if provenance:
+        raise TypeError(f"unknown provenance fields: {sorted(provenance)}")
+    if getattr(o, "usage", None) and o.usage.calls:
+        record_usage(db, sub.coursework_id, "grade", o.usage, sub.id)
     db.add(g)
     db.commit()
     return g
+
+
+def grade_one(db: Session, key, sub: Submission) -> Grade:
+    return save_outcome(db, key, sub, grade(key, sub))
 
 
 def _claude_app_mode():
@@ -97,7 +123,23 @@ def grade_all(req: BatchRequest, db: Session = Depends(get_db), user: User = Dep
     parent = Job(kind="group", ref=f"grade:{req.coursework_id}", label="grade", user_id=user.id, status="queued")
     db.add(parent)
     db.commit()
-    for sub in subs.order_by(Submission.student_name):
+    todo = subs.order_by(Submission.student_name).all()
+    run = None
+    if get_settings().representative_grading in ("shadow", "on") and req.submission_ids is None:
+        run = latest_run(db, req.coursework_id, latest_key(db, req.coursework_id))
+    in_cluster: set[str] = set()
+    if run is not None:
+        ids = {s.id for s in todo}
+        for c in run.clusters:
+            members = {m["submission_id"] for m in c["members"]}
+            if members & ids:
+                in_cluster |= members
+                db.add(Job(kind="grade_cluster", ref=req.coursework_id, label=f"group {c['cluster_id']} ({len(members)})",
+                           user_id=user.id, group_id=parent.id,
+                           payload={"coursework_id": req.coursework_id, "run_id": run.id, "cluster_id": c["cluster_id"]}))
+    for sub in todo:
+        if sub.id in in_cluster:
+            continue  # graded with its cluster
         db.add(Job(kind="grade", ref=req.coursework_id, label=sub.student_name, user_id=user.id, group_id=parent.id,
                    payload={"coursework_id": req.coursework_id, "submission_id": sub.id}))
     parent.status = "done"  # the batch is finished once its children are
@@ -118,6 +160,12 @@ def assignment_grades(coursework_id: str, db: Session = Depends(get_db)):
         row.update(status=s.status, files=len(s.file_paths), skipped_files=s.skipped_files)
         out.append(row)
     return out
+
+
+@router.get("/usage/{coursework_id}")
+def assignment_usage(coursework_id: str, db: Session = Depends(get_db)):
+    """Tokens spent per step for this assignment, and how its grades were made."""
+    return usage_summary(db, coursework_id)
 
 
 @router.get("/review/{coursework_id}")
@@ -145,6 +193,10 @@ def approve(submission_id: str, req: ApproveRequest, db: Session = Depends(get_d
             raise HTTPException(422, f"score must be within 0..{g.max_marks:g}")
 
         key = db.get(AnswerKey, g.answer_key_id)
+        if abs(req.score - g.score) > 1e-9:
+            if g.model_score is None:
+                g.model_score = g.score
+            g.teacher_changed = True  # ground truth for evaluating reuse (false equivalence)
         g.score = req.score
         g.normalized = normalized_score(req.score, key.min_marks, key.total_marks)
     g.approved = True

@@ -14,6 +14,7 @@ from app.claude_app.router import router as connector_router
 from app.config import get_settings
 from app.db import init_db
 from app.jobs_api import router as jobs_router
+from app.grading.grouping import router as grouping_router
 from app.grading.router import router as grading_router
 from app.publisher.helper_api import router as helper_router
 from app.publisher.router import router as publisher_router
@@ -39,6 +40,7 @@ app.include_router(auth_router)         # Service III
 app.include_router(submissions_router)  # Service I
 app.include_router(answer_key_router)   # Service II
 app.include_router(grading_router)      # Service IV
+app.include_router(grouping_router)     # similar answers (representative grading)
 app.include_router(publisher_router)    # Service V
 app.include_router(jobs_router)         # background job progress
 app.include_router(connector_router)    # Claude app connector setup

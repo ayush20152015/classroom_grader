@@ -86,6 +86,18 @@ Owner's goal: teachers who can't run commands sign in to the Render app, and **C
    `claude/one-box-per-student`). If it still fails, ask the owner for the Publish tab's
    "What the helper saw" (screenshot + Page outline, which now lists every mention).
 
+8. Representative grading (owner's PDF "Multimodal RAG + Similarity Clustering +
+   Representative Grading + Verification"): audit and plan in
+   `docs/grading-architecture-plan.md`; implemented behind `REPRESENTATIVE_GRADING`
+   (off | shadow | on, default off) on branch `claude/representative-grading-plan`.
+   Modules: `app/grading/{usage,embeddings,clustering,representative,grouping}.py`;
+   jobs `embed` and `grade_cluster`; connector tools `grading_plan`, `get_grade`,
+   `save_verified_reuse`, `read_submission(detail="low")`; batch-per-chat advice in the
+   connector instructions; Grade tab "Similar answers" panel and token usage line.
+   Tested with a fake embedder and fake LLM only: the real Gemini embedding API has not
+   been called. Suggested rollout: `shadow` on a few past assignments, check the
+   shadow false-equivalence rate and calibration, then `on`.
+
 ## Testing
 
 `pip install -e ".[dev]"` then `pytest -q`. Tests use SQLite and fake Classroom clients;

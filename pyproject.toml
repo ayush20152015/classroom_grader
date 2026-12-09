@@ -21,6 +21,7 @@ dependencies = [
     "google-api-python-client",
     "mcp>=2.3,<3",
     "pypdfium2",
+    "numpy",
 ]
 
 [project.optional-dependencies]

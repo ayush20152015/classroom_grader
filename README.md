@@ -274,6 +274,20 @@ erDiagram
 | Pause on quota, rotate free models | Stays free; never marks a student failed because of a rate limit |
 | Draft grades only, never "Return" | The teacher stays in control of what students see |
 
+### Grading similar answers together (optional, `REPRESENTATIVE_GRADING`)
+
+Off by default; nothing changes unless you set it. Plan and reasoning: `docs/grading-architecture-plan.md`.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `REPRESENTATIVE_GRADING` | `off` | `shadow`: group similar answers, still grade everyone in full, record what reusing marks *would* have given (to measure it). `on`: reuse a group's marks for a member only after a per-criterion check says every criterion is the same. |
+| `EMBEDDING_MODEL` / `EMBEDDING_DIMS` | `gemini-embedding-2` / `768` | Gemini's multimodal embeddings (needs `GEMINI_API_KEY`). On Google's free tier Google may use the content to improve its products: check your school's rules before sending student work. |
+| `CLUSTER_METHOD` / `CLUSTER_SIMILARITY` | `agglomerative` / `0.93` | How answers are grouped (`threshold` = connected components). Calibrate on approved grades: `GET /grouping/{coursework_id}/calibration`. |
+| `VERIFY_CLAUDE_MODEL` / `VERIFY_GEMINI_MODEL` | `claude-haiku-5-5` / same as grading | The lighter model that checks each member against its group's graded answer. |
+| `CLAUDE_APP_BATCH_SIZE` | `10` | In the Claude app, how many students Claude grades per chat before asking for a fresh one. |
+
+How it works: after a fetch, each submission is embedded (one vector per page, cached by content hash, blank pages skipped, mean-pooled per submission). "Find similar answers" on the Grade tab groups them; each group's medoid (a real answer) is graded in full; every other member gets a verification call (rubric + the representative's marks and evidence + the member's pages). Any criterion that is "different" or "unsure", an unreadable attachment, or a representative waiting for review means the member is graded in full. Outliers are always graded in full. Every grade records how it was made (`grading_mode`, cluster, representative, verdicts, prompt version, tokens), and teacher changes feed the false-equivalence rate shown on the Grade tab. In the Claude app, the connector offers `grading_plan`, `get_grade` and `save_verified_reuse`, with the same checks enforced on the server.
+
 ### Non-functional requirements
 
 - **Scalability:** stateless web tier; scale web on traffic and workers on queue length (`WORKER_THREADS=0` on web, `python -m app.worker` for workers). Grading throughput is capped by the LLM quota.

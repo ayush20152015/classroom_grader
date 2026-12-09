@@ -89,3 +89,46 @@ def content_block(path: str) -> dict:
     b64 = base64.standard_b64encode(data).decode()
     block_type = "document" if media == PDF_TYPE else "image"
     return {"type": block_type, "source": {"type": "base64", "media_type": media, "data": b64}}
+
+
+def page_images(key: str, max_side: int = MAX_SIDE, max_pages: int = 15) -> tuple[list[tuple[bytes, int, int]], int]:
+    """A stored file as JPEG page images: ([(jpeg bytes, width, height)], total pages).
+    Images are one page; PDFs are rendered page by page (at most max_pages)."""
+    data, media = read_file(key)
+    if media != PDF_TYPE:
+        with Image.open(io.BytesIO(data)) as im:
+            im = ImageOps.exif_transpose(im)
+            if max(im.size) <= max_side and media in ("image/jpeg", "image/png"):
+                return [(data, im.width, im.height)], 1
+            im.thumbnail((max_side, max_side))
+            return [_jpeg(im)], 1
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(data)
+    try:
+        total, out = len(pdf), []
+        for i in range(min(total, max_pages)):
+            page = pdf[i]
+            w, h = page.get_size()
+            out.append(_jpeg(page.render(scale=min(2.0, max_side / max(w, h))).to_pil()))
+        return out, total
+    finally:
+        pdf.close()
+
+
+def _jpeg(im) -> tuple[bytes, int, int]:
+    buf = io.BytesIO()
+    im = im.convert("RGB")
+    im.save(buf, "JPEG", quality=85)
+    return buf.getvalue(), im.width, im.height
+
+
+def is_blank(jpeg: bytes, ink_fraction: float = 0.002) -> bool:
+    """A page with (almost) no ink: fewer than ink_fraction of its pixels are dark.
+    Conservative on purpose: faint writing must not count as blank."""
+    with Image.open(io.BytesIO(jpeg)) as im:
+        g = im.convert("L")
+        g.thumbnail((400, 400))
+        hist = g.histogram()
+    dark = sum(hist[:170])
+    return dark / max(1, sum(hist)) < ink_fraction

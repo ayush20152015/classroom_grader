@@ -91,6 +91,12 @@ Each step ships behind the flag, keeps today's behaviour by default, and comes w
    instant fallback.
 6. **RAG over reference files**, only if step 1 shows reference context is a large share.
 
+**Status (2026-12-09):** steps 1–5 are implemented behind `REPRESENTATIVE_GRADING`
+(default `off`) and covered by tests with a fake embedder and a fake LLM. Step 6 (RAG over
+reference files) is not built: wait for real usage numbers. Not yet done against real
+services: Gemini embeddings on real student pages, and threshold calibration on real
+classes. Roll out as `shadow` first.
+
 ## 4. Evaluation plan
 
 - **Ground truth:** grades the teacher approved or changed are already stored

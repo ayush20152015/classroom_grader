@@ -6,6 +6,7 @@ from app.config import get_settings
 from app.grading.normalize import normalized_score
 from app.grading.prompts import render_rubric
 from app.grading.providers import GradingError, Part, Provider, get_provider
+from app.grading.usage import Usage
 from app.schemas import CriterionResult, ScoreResult
 
 __all__ = ["GradingError", "GradeOutcome", "build_parts", "enforce_rubric", "grade", "outcome_from_results"]
@@ -20,6 +21,7 @@ class GradeOutcome:
     needs_review: bool
     review_reasons: list[str] = field(default_factory=list)
     model: str = ""  # which model graded it ("" = no model needed, e.g. no submission)
+    usage: Usage = field(default_factory=Usage)  # tokens spent (all calls, retries included)
 
 
 def build_parts(key, sub) -> tuple[list[Part], list[Part]]:
@@ -111,13 +113,23 @@ def grade(key, sub, provider: Provider | None = None) -> GradeOutcome:
     provider = provider or get_provider()
     shared, student = build_parts(key, sub)
 
-    criteria, problems = enforce_rubric(_ask(provider, shared, student), key.rubric)
+    usage = Usage()
+
+    def ask():
+        nonlocal usage
+        try:
+            return _ask(provider, shared, student)
+        finally:
+            usage = usage + getattr(provider, "last_usage", Usage())
+
+    criteria, problems = enforce_rubric(ask(), key.rubric)
     if any("skipped" in p or "invented" in p or "duplicate" in p for p in problems):
         # one retry with the same input; if still wrong, keep what matches and flag it
-        criteria, problems = enforce_rubric(_ask(provider, shared, student), key.rubric)
+        criteria, problems = enforce_rubric(ask(), key.rubric)
 
     out = _outcome(key, criteria, problems, sub)
     out.model = getattr(provider, "last_model", "") or getattr(provider, "name", "")
+    out.usage = usage
     return out
 
 

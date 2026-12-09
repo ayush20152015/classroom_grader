@@ -7,6 +7,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.answer_key.router import latest_key
+from app.config import get_settings
 from app.auth.google import decrypt_credentials, fresh
 from app.grading.grader import GradingError
 from app.grading.providers import RateLimited
@@ -79,6 +80,29 @@ def sync_one(db: Session, job: Job):
     row.file_paths, row.skipped_files = keys, skipped
     db.add(row)
     db.commit()
+    if get_settings().representative_grading in ("shadow", "on") and row.status != "no_response":
+        # embeddings for finding similar answers; never used to decide a grade
+        db.add(Job(kind="embed", ref=p["coursework_id"], label=p["name"], user_id=job.user_id,
+                   payload={"submission_id": row.id}))
+        db.commit()
+        notify()
+
+
+# ---------- embeddings (representative grading) ----------
+
+@handler("embed")
+def embed(db: Session, job: Job):
+    from app.grading.embeddings import EmbeddingError, EmbeddingRateLimited, embed_submission, get_embedder
+
+    sub = db.get(Submission, job.payload["submission_id"])
+    if sub is None:
+        return
+    try:
+        embed_submission(db, sub, get_embedder())
+    except EmbeddingRateLimited as e:
+        raise Defer(e.retry_after, "Waiting for the embedding API's rate limit") from e
+    except EmbeddingError as e:
+        raise RuntimeError(str(e)) from e
 
 
 # ---------- grading ----------
@@ -98,6 +122,31 @@ def grade(db: Session, job: Job):
         until = datetime.now(timezone.utc) + timedelta(seconds=e.retry_after)
         reason = "Waiting for the AI's daily free quota to reset" if e.daily else "Waiting for the AI's per-minute limit"
         defer_kind(db, "grade", until, reason)
+        raise Defer(e.retry_after, reason) from e
+    except GradingError as e:
+        raise RuntimeError(str(e)) from e
+
+
+@handler("grade_cluster")
+def grade_cluster(db: Session, job: Job):
+    """Grade one cluster: its representative in full, then verify each member."""
+    from app.grading.clustering import cluster_of
+    from app.grading.representative import grade_cluster as run_cluster
+    from app.models import ClusterRun
+
+    key = latest_key(db, job.payload["coursework_id"])
+    run = db.get(ClusterRun, job.payload["run_id"])
+    if key is None or run is None or run.answer_key_id != key.id:
+        raise RuntimeError("The answer key changed since the answers were grouped: group them again")
+    cluster = next((c for c in run.clusters if c["cluster_id"] == job.payload["cluster_id"]), None)
+    if cluster is None:
+        raise RuntimeError("Cluster not found")
+    try:
+        run_cluster(db, key, run, cluster)
+    except RateLimited as e:
+        until = datetime.now(timezone.utc) + timedelta(seconds=e.retry_after)
+        reason = "Waiting for the AI's daily free quota to reset" if e.daily else "Waiting for the AI's per-minute limit"
+        defer_kind(db, "grade_cluster", until, reason)
         raise Defer(e.retry_after, reason) from e
     except GradingError as e:
         raise RuntimeError(str(e)) from e

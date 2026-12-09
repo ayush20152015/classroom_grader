@@ -13,8 +13,9 @@ from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from app.config import get_settings
-from app.grading.prompts import GRADING_PROMPT
-from app.schemas import ScoreResult
+from app.grading.prompts import GRADING_PROMPT, VERIFY_PROMPT
+from app.grading.usage import Usage, from_claude, from_gemini
+from app.schemas import ScoreResult, VerifyResult
 from app.submissions.files import content_block, read_file
 
 # A "part" is {"text": str} or {"file": path}.
@@ -27,8 +28,13 @@ class GradingError(Exception):
 
 class Provider(Protocol):
     name: str
+    last_usage: Usage  # tokens spent by the last call
 
     def __call__(self, shared: list[Part], student: list[Part]) -> ScoreResult: ...
+
+    def verify(self, shared: list[Part], student: list[Part]) -> VerifyResult:
+        """A lighter call: is this answer the same as the representative's, per criterion?"""
+        ...
 
 
 class ClaudeProvider:
@@ -39,6 +45,8 @@ class ClaudeProvider:
 
         self._anthropic = anthropic
         self.client = client or anthropic.Anthropic()
+        self.last_usage = Usage()
+        self.last_model = ""
 
     def blocks(self, shared: list[Part], student: list[Part]) -> list[dict]:
         def conv(p):
@@ -48,27 +56,35 @@ class ClaudeProvider:
         out[-1]["cache_control"] = {"type": "ephemeral"}  # rubric + reference: same for every student
         return out + [conv(p) for p in student]
 
-    def __call__(self, shared, student) -> ScoreResult:
+    def _parse(self, system: str, schema, shared, student, model: str, effort: str):
         content = self.blocks(shared, student)
         try:
             resp = self.client.beta.messages.parse(
-                model=get_settings().claude_model,
+                model=model,
                 max_tokens=16000,
-                system=GRADING_PROMPT,
+                system=system,
                 thinking={"type": "adaptive"},
-                output_config={"effort": "high"},
+                output_config={"effort": effort},
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
                 messages=[{"role": "user", "content": content}],
-                output_format=ScoreResult,
+                output_format=schema,
             )
         except self._anthropic.APIError as e:
             raise GradingError(f"Claude API error: {e}") from e
+        self.last_model = getattr(resp, "model", "") or model
+        self.last_usage = from_claude(resp, self.last_model)
         if resp.stop_reason == "refusal":
             raise GradingError("Claude declined to grade this submission")
         if resp.stop_reason == "max_tokens" or resp.parsed_output is None:
             raise GradingError("Claude's grading output was incomplete")
         return resp.parsed_output
+
+    def __call__(self, shared, student) -> ScoreResult:
+        return self._parse(GRADING_PROMPT, ScoreResult, shared, student, get_settings().claude_model, "high")
+
+    def verify(self, shared, student) -> VerifyResult:
+        return self._parse(VERIFY_PROMPT, VerifyResult, shared, student, get_settings().verify_claude_model, "low")
 
 
 class RateLimited(GradingError):
@@ -137,6 +153,7 @@ class GeminiProvider:
             raise GradingError("GEMINI_API_KEY is not set")
         self.client = client or genai.Client(api_key=s.gemini_api_key)
         self.last_model = ""
+        self.last_usage = Usage()
 
     def parts(self, shared: list[Part], student: list[Part]) -> list:
         out = []
@@ -163,28 +180,28 @@ class GeminiProvider:
 
     RATE_LIMIT_WAITS = (20, 45)  # seconds; free tier allows only a few requests a minute
 
-    def _config(self, model: str):
+    def _config(self, model: str, system: str = GRADING_PROMPT, schema=ScoreResult):
         types = self._types
         if "gemma" in model:  # no system instruction or JSON schema support
             return None
         return types.GenerateContentConfig(
-            system_instruction=GRADING_PROMPT,
+            system_instruction=system,
             response_mime_type="application/json",
-            response_schema=ScoreResult,
+            response_schema=schema,
         )
 
-    def _contents(self, model: str, parts: list):
+    def _contents(self, model: str, parts: list, system: str = GRADING_PROMPT, schema=ScoreResult):
         types = self._types
         if "gemma" in model:
-            schema = json.dumps(ScoreResult.model_json_schema())
+            js = json.dumps(schema.model_json_schema())
             lead = types.Part.from_text(
-                text=f"{GRADING_PROMPT}\n\nReply with only a JSON object matching this JSON schema:\n{schema}"
+                text=f"{system}\n\nReply with only a JSON object matching this JSON schema:\n{js}"
             )
             parts = [lead] + parts
         return [types.Content(role="user", parts=parts)]
 
-    def _call_model(self, model: str, parts: list, sleep) -> ScoreResult:
-        contents, config = self._contents(model, parts), self._config(model)
+    def _call_model(self, model: str, parts: list, sleep, system: str = GRADING_PROMPT, schema=ScoreResult):
+        contents, config = self._contents(model, parts, system, schema), self._config(model, system, schema)
         for attempt in range(len(self.RATE_LIMIT_WAITS) + 1):
             try:
                 resp = self.client.models.generate_content(model=model, contents=contents, config=config)
@@ -200,27 +217,35 @@ class GeminiProvider:
                     continue
                 raise RateLimited(f"{model}: per-minute limit", max(delay or 0, 60), False) from e
 
-        if isinstance(getattr(resp, "parsed", None), ScoreResult):
+        self.last_usage = from_gemini(resp, model)
+        if isinstance(getattr(resp, "parsed", None), schema):
             return resp.parsed
         reason = ""
         if resp.candidates and resp.candidates[0].finish_reason:
             reason = str(resp.candidates[0].finish_reason)
         try:
-            return ScoreResult.model_validate_json(_json_from_text(resp.text or ""))
+            return schema.model_validate_json(_json_from_text(resp.text or ""))
         except Exception:
             raise GradingError(f"Gemini returned no usable grading output{f' ({reason})' if reason else ''}")
 
     def __call__(self, shared, student, sleep=time.sleep) -> ScoreResult:
+        return self._run(shared, student, sleep, GRADING_PROMPT, ScoreResult, self.models())
+
+    def verify(self, shared, student, sleep=time.sleep) -> VerifyResult:
+        model = get_settings().verify_gemini_model.strip()
+        return self._run(shared, student, sleep, VERIFY_PROMPT, VerifyResult, [model] if model else self.models())
+
+    def _run(self, shared, student, sleep, system, schema, candidates):
         parts = self.parts(shared, student)
         now = time.time()
-        models = [m for m in self.models() if _exhausted.get(m, 0) <= now]
+        models = [m for m in candidates if _exhausted.get(m, 0) <= now]
         if not models:
             wait = min(_exhausted.values()) - now
             raise RateLimited("every Gemini model's daily free quota is used up", max(wait, 60), True)
         last_err: RateLimited | None = None
         for model in models:
             try:
-                result = self._call_model(model, parts, sleep)
+                result = self._call_model(model, parts, sleep, system, schema)
                 self.last_model = model
                 return result
             except RateLimited as e:
