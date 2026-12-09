@@ -7,7 +7,8 @@ signed-in Chrome profile, claims them over HTTPS and reports back.
 
 Teacher (signed in to the web app):  GET/POST/DELETE /helper/key
 Helper (Authorization: Bearer cgh_…): GET /helper/ping, GET /helper/next,
-                                      POST /helper/jobs/{id}/result
+                                      POST /helper/jobs/{id}/result,
+                                      POST /helper/jobs/{id}/diagnostic?name=…
 Anyone (no secrets inside):           GET /helper/install.sh, /helper/install.ps1,
                                       /helper/classroom-grader-helper.pyz
 """
@@ -28,6 +29,7 @@ from app.claude_app import keys
 from app.db import get_db
 from app.models import PublishJob, User
 from app.publisher.jobs import approved_grades, held_results
+from app.storage import store
 
 router = APIRouter(prefix="/helper", tags=["publisher helper"])
 
@@ -136,6 +138,29 @@ def report(job_id: int, body: HelperResult, db: Session = Depends(get_db), user:
     return {"ok": True}
 
 
+# What the helper saw when a page wasn't what it expected (a screenshot and an outline)
+DIAGNOSTIC_NAMES = {f"{page}.{ext}" for page in ("assignment_page", "grades_page") for ext in ("png", "txt")}
+DIAGNOSTIC_MAX_BYTES = 3_000_000
+
+
+@router.post("/jobs/{job_id}/diagnostic")
+async def upload_diagnostic(job_id: int, name: str, request: Request, db: Session = Depends(get_db),
+                            user: User = Depends(helper_user)):
+    job = db.get(PublishJob, job_id)
+    if job is None or job.user_id != user.id or job.method != "helper":
+        raise HTTPException(404, "No such job")
+    if name not in DIAGNOSTIC_NAMES:
+        raise HTTPException(400, "Unknown diagnostic file")
+    body = await request.body()
+    if len(body) > DIAGNOSTIC_MAX_BYTES:
+        raise HTTPException(413, "Too large")
+    kind = "image/png" if name.endswith(".png") else "text/plain"
+    path = store().put(f"publish/job_{job.id}/diag/{name}", body, kind)
+    job.diagnostics = [d for d in (job.diagnostics or []) if d["name"] != name] + [{"name": name, "path": path}]
+    db.commit()
+    return {"ok": True}
+
+
 # ---------- downloads ----------
 
 _PYZ: bytes | None = None
@@ -146,13 +171,18 @@ def helper_pyz() -> bytes:
     modules it shares with the app (Playwright is installed next to it)."""
     global _PYZ
     if _PYZ is None:
+        import hashlib
+        modules = {name: (HERE / name).read_text() for name in ("browser_writer.py", "browser_selectors.py", "types.py")}
+        main = (HERE / "helper_client.py").read_text()
+        build = hashlib.sha256((main + "".join(modules.values())).encode()).hexdigest()[:8]
+        main = main.replace('BUILD = "dev"', f'BUILD = "{build}"', 1)
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("__main__.py", (HERE / "helper_client.py").read_text())
+            z.writestr("__main__.py", main)
             z.writestr("app/__init__.py", "")
             z.writestr("app/publisher/__init__.py", "")
-            for name in ("browser_writer.py", "browser_selectors.py", "types.py"):
-                z.writestr(f"app/publisher/{name}", (HERE / name).read_text())
+            for name, src in modules.items():
+                z.writestr(f"app/publisher/{name}", src)
         _PYZ = buf.getvalue()
     return _PYZ
 

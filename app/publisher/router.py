@@ -58,7 +58,19 @@ def status(job_id: int, db: Session = Depends(get_db), user: User = Depends(curr
         "csv_url": f"/publish/{job.id}/csv" if job.csv_path else None,
         "gradebook_url": gradebook_url(job.course_id),
         "student_work_url": student_work_url(job.course_id, job.coursework_id),
+        "diagnostics": [{"name": d["name"], "url": f"/publish/{job.id}/diagnostic/{d['name']}"}
+                        for d in (job.diagnostics or [])],
     }
+
+
+@router.get("/{job_id}/diagnostic/{name}")
+def diagnostic(job_id: int, name: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    job = _own_job(db, job_id, user)
+    d = next((d for d in (job.diagnostics or []) if d["name"] == name), None)
+    if d is None:
+        raise HTTPException(404, "No such file")
+    kind = "image/png" if name.endswith(".png") else "text/plain; charset=utf-8"
+    return Response(store().get(d["path"]), media_type=kind)
 
 
 @router.get("/{job_id}/csv")

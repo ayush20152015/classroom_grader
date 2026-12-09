@@ -46,18 +46,73 @@ def publish_browser(
         try:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             page.set_default_timeout(30_000)
+            names = [g.student for g in grades]
+            why_not_assignment_page = ""
             if coursework_id and grades:
                 try:
                     return _on_student_work(page, course_id, coursework_id, grades, dry_run, shots_dir, should_cancel)
-                except _PageNotRecognised:
-                    pass  # try the Grades page instead
-            return _on_gradebook(page, course_id, assignment_title, grades, dry_run, shots_dir, should_cancel)
+                except _PageNotRecognised as e:  # try the Grades page instead
+                    why_not_assignment_page = str(e)
+                    diagnose(page, shots_dir, "assignment_page", names)
+            try:
+                return _on_gradebook(page, course_id, assignment_title, grades, dry_run, shots_dir, should_cancel)
+            except NeedsLogin:
+                raise
+            except Exception as e:
+                diagnose(page, shots_dir, "grades_page", names)
+                why = str(e).splitlines()[0]
+                if why_not_assignment_page:
+                    raise LookupError(f"Assignment page: {why_not_assignment_page}. Grades page: {why}") from e
+                raise
         finally:
             ctx.close()
 
 
 class _PageNotRecognised(Exception):
     pass
+
+
+_OUTLINE_JS = """(names) => {
+  const out = ["URL: " + location.href, "TITLE: " + document.title];
+  const desc = (el) => {
+    const a = [el.tagName.toLowerCase()];
+    for (const k of ["role", "aria-label", "type", "placeholder", "name", "jsname", "data-tooltip"]) {
+      const v = el.getAttribute(k); if (v) a.push(`${k}="${v.slice(0, 60)}"`); }
+    if (typeof el.className === "string" && el.className) a.push(`class="${el.className.slice(0, 60)}"`);
+    return a.join(" ");
+  };
+  const inputs = [...document.querySelectorAll('input, textarea, [contenteditable="true"], [role="textbox"], [role="spinbutton"]')];
+  out.push(`INPUTS (${inputs.length}):`);
+  inputs.slice(0, 40).forEach((i) => out.push("  " + desc(i) + (i.value ? ` value="${String(i.value).slice(0, 20)}"` : "")));
+  const roles = {};
+  document.querySelectorAll("[role]").forEach((e) => { const r = e.getAttribute("role"); roles[r] = (roles[r] || 0) + 1; });
+  out.push("ROLES: " + JSON.stringify(roles));
+  for (const n of names.slice(0, 2)) {
+    const hits = [...document.querySelectorAll("body *")].filter((e) => e.children.length === 0 &&
+      e.textContent.trim().replace(/\\s+/g, " ") === n);
+    out.push(`NAME "${n}": ${hits.length} match(es)`);
+    let e = hits[0];
+    for (let i = 0; i < 10 && e; i++, e = e.parentElement)
+      out.push("  ^ " + desc(e) + ` [inputs inside: ${e.querySelectorAll("input").length}; text: "${(e.innerText || "").replace(/\\s+/g, " ").slice(0, 90)}"]`);
+  }
+  const heads = [...document.querySelectorAll('[role="columnheader"]')].slice(0, 15)
+    .map((h) => (h.innerText || "").replace(/\\s+/g, " ").slice(0, 70));
+  if (heads.length) out.push("COLUMN HEADERS: " + JSON.stringify(heads));
+  return out.join("\\n").slice(0, 15000);
+}"""
+
+
+def diagnose(page, shots_dir: Path, tag: str, names: list[str]) -> None:
+    """Save what the browser saw (a screenshot and an outline of the page's structure),
+    so a layout Classroom changed can be fixed. Kept next to the job's screenshots."""
+    try:
+        page.screenshot(path=str(shots_dir / f"{tag}.png"))
+    except Exception:
+        pass
+    try:
+        (shots_dir / f"{tag}.txt").write_text(page.evaluate(_OUTLINE_JS, names))
+    except Exception as e:
+        (shots_dir / f"{tag}.txt").write_text(f"URL: {getattr(page, 'url', '')}\ncould not read the page: {e}")
 
 
 def _open(page, url: str) -> None:
@@ -74,7 +129,8 @@ def _on_student_work(page, course_id, coursework_id, grades, dry_run, shots_dir,
     except Exception as e:
         if sel.is_login_page(page):
             raise NeedsLogin("Signed out of Google: sign in again in the helper's Chrome window") from e
-        raise _PageNotRecognised() from e
+        raise _PageNotRecognised(f"'{grades[0].student}' didn't appear within "
+                                 f"{LOAD_TIMEOUT_MS // 1000} s (page: {page.url})") from e
 
     results: list[PublishResult] = []
     for g in grades:
@@ -103,8 +159,9 @@ def _on_student_work(page, course_id, coursework_id, grades, dry_run, shots_dir,
             raise
         except Exception as e:  # keep going for the other students
             results.append(_failed(page, g, e, shots_dir))
-    if all(r.result == "failed" for r in results):
-        raise _PageNotRecognised()  # nobody's grade box found: the layout isn't what we expect
+    if results and all(r.result == "failed" for r in results):
+        # nobody's grade box found: the layout isn't what we expect
+        raise _PageNotRecognised(f"no grade boxes found ({results[0].detail})")
     return results
 
 

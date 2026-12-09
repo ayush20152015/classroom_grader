@@ -85,6 +85,7 @@ class PublishJob(Base):
     # queued | running | waiting_for_helper | done | failed | needs_login | cancelled
     assignment_title: Mapped[str | None] = mapped_column(String, nullable=True)  # gradebook column
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    diagnostics: Mapped[list | None] = mapped_column(JSON, nullable=True)  # what the helper saw, when it failed
     results: Mapped[list] = mapped_column(JSON, default=list)
     csv_path: Mapped[str] = mapped_column(String, default="")
     error: Mapped[str] = mapped_column(Text, default="")

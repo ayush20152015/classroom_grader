@@ -50,10 +50,28 @@ def wait_for_grid(page: Page) -> Locator:
 def column_index(grid: Locator, assignment_title: str) -> int:
     """Index of the assignment's column among the header cells."""
     headers = grid.get_by_role("columnheader")
-    for i in range(headers.count()):
-        if assignment_title.strip().lower() in headers.nth(i).inner_text().strip().lower():
-            return i
-    raise LookupError(f"Assignment column '{assignment_title}' not found on the Grades page")
+    texts = [headers.nth(i).inner_text() for i in range(headers.count())]
+    matches = [i for i, t in enumerate(texts) if header_matches(t, assignment_title)]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise LookupError(f"{len(matches)} columns match '{assignment_title}' on the Grades page")
+    shown = "; ".join(" ".join(t.split())[:40] for t in texts[:6])
+    raise LookupError(f"Assignment column '{assignment_title}' not found on the Grades page "
+                      f"(first columns: {shown or 'none'})")
+
+
+def header_matches(header: str, title: str) -> bool:
+    """Classroom shortens long titles in column headers ("29 July 2026: Solve us…") and
+    adds the due date and points on other lines."""
+    t = " ".join(title.lower().split())
+    for line in header.splitlines():
+        h = " ".join(line.lower().split()).rstrip("…").rstrip(".").strip()
+        if not h:
+            continue
+        if t in h or (len(h) >= 12 and t.startswith(h)):
+            return True
+    return False
 
 
 def student_row(grid: Locator, student_name: str) -> Locator:

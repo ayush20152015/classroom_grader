@@ -69,7 +69,16 @@ Owner's goal: teachers who can't run commands sign in to the Render app, and **C
    browsers load the new script after a deploy (a629290).
 5. The Grades page timed out for classes with many assignments: the helper now goes
    straight to the assignment's Student work page by building its link
-   (branch `claude/publish-by-assignment-link`).
+   (commit 3d3fbeb).
+6. First real run (owner's Mac, class of 89, "29 July 2026: Solve using Laplace Transform"):
+   helper reported "Assignment column … not found on the Grades page" (either the
+   assignment page wasn't recognised and it fell back, or the old helper was still
+   cached). Added: helper version in its log, headless publishing (a window only for
+   sign-in; switches to visible if Google refuses headless), errors from both pages,
+   matching of shortened column titles, and "what the helper saw" (screenshot + page
+   outline uploaded to the job, shown on the Publish tab) so the real Classroom layout
+   can be fitted (branch `claude/helper-diagnostics`). **Next: get those diagnostics from
+   the owner's next dry run and fit `browser_selectors.student_grade_box` to them.**
 
 ## Testing
 

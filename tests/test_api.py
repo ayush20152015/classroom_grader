@@ -239,3 +239,35 @@ def test_index_loads_fresh_script_after_each_deploy():
     r = client.get("/")
     assert r.headers["cache-control"] == "no-cache"
     assert '/static/app.js?v=' in r.text and '/static/styles.css?v=' in r.text
+
+
+def test_helper_sends_what_it_saw(monkeypatch):
+    jobs = _fake_classroom_jobs(monkeypatch)
+    key = client.post("/helper/key").json()["key"]
+    auth = {"Authorization": f"Bearer {key}"}
+    job_id = _seed_publish(course="c6", work="w6", prefix="dg")
+    jobs.run_job(job_id)
+    assert client.get("/helper/next", headers=auth).json()["job_id"] == job_id
+
+    png = b"\x89PNG\r\n\x1a\nfake"
+    up = lambda name, data, a=auth: client.post(f"/helper/jobs/{job_id}/diagnostic?name={name}", content=data, headers=a)
+    assert up("assignment_page.png", png).status_code == 200
+    assert up("assignment_page.txt", b"URL: https://classroom.google.com/...").status_code == 200
+    assert up("../../etc/passwd", b"x").status_code == 400
+    assert up("grades_page.png", b"x" * 3_000_001).status_code == 413
+    client.post(f"/helper/jobs/{job_id}/result", headers=auth,
+                json={"status": "failed", "error": "LookupError: Assignment page: no grade boxes found. Grades page: …"})
+
+    r = client.get(f"/publish/{job_id}").json()
+    assert r["status"] == "failed" and r["error"].startswith("LookupError: Assignment page")
+    names = {d["name"]: d["url"] for d in r["diagnostics"]}
+    assert set(names) == {"assignment_page.png", "assignment_page.txt"}
+    got = client.get(names["assignment_page.png"])
+    assert got.content == png and got.headers["content-type"] == "image/png"
+    assert client.get(names["assignment_page.txt"]).text.startswith("URL:")
+
+    # the served helper carries a build id
+    import io, zipfile
+    main = zipfile.ZipFile(io.BytesIO(client.get("/helper/classroom-grader-helper.pyz").content)).read("__main__.py").decode()
+    assert 'BUILD = "dev"' not in main and 'BUILD = "' in main
+    client.delete("/helper/key")

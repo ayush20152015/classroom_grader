@@ -611,8 +611,24 @@ function renderJob(job, work) {
         ? `Draft grades written to Classroom${helper ? " by the helper" : ""}. Return them to students from Classroom.`
         : `Check finished${helper ? ": the helper found the gradebook cells below" : ""}. Nothing was written to Classroom.`}</div>`
       : `<div class="notice bad">${esc(problem ?? job.status)}${job.error && !problem ? `: ${esc(job.error)}` : ""}</div>`}
+    ${job.diagnostics?.length ? diagnosticsPanel(job) : ""}
     ${job.csv_url ? `<p><a class="btn small" href="${esc(job.csv_url)}">⬇ Download grades CSV</a></p>` : ""}
     ${resultsTable(job)}`;
+}
+
+function diagnosticsPanel(job) {
+  const label = { assignment_page: "The assignment's page in Classroom", grades_page: "The Grades page" };
+  const pages = [...new Set(job.diagnostics.map((d) => d.name.split(".")[0]))];
+  return `<details class="card" style="margin:1rem 0;padding:1rem" open><summary><b>What the helper saw</b>
+      <span class="small muted">(send these to whoever maintains this app if the helper can't find the grade boxes)</span></summary>
+    ${pages.map((p) => {
+      const png = job.diagnostics.find((d) => d.name === `${p}.png`);
+      const txt = job.diagnostics.find((d) => d.name === `${p}.txt`);
+      return `<h3 style="margin:1rem 0 .4rem">${esc(label[p] ?? p)}</h3>
+        ${png ? `<a href="${esc(png.url)}" target="_blank" rel="noopener"><img src="${esc(png.url)}" alt="Screenshot of ${esc(label[p] ?? p)}" style="max-width:100%;border:1px solid var(--line, #ccc);border-radius:8px"></a>` : ""}
+        ${txt ? `<p><a class="btn small" href="${esc(txt.url)}" target="_blank" rel="noopener">Page outline (text)</a></p>` : ""}`;
+    }).join("")}
+  </details>`;
 }
 
 /* ---------- router ---------- */
