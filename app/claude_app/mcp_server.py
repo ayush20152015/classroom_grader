@@ -258,11 +258,13 @@ def get_answer_key(
             except KeyError:
                 raise ToolError(f"No question '{question_id}'. Questions: {[q['id'] for q in qs]}")
             out = [GRADING_RULES, render_rubric(qk.question, qk.reference_answer, qk.rubric, qk.total_marks)]
+            references.ensure_index(c.db, key, c.user.id)
             chosen, info = references.select(c.db, key, question_id)
             if chosen is None:
                 paths = [(f"reference file {i}", p) for i, p in enumerate(key.diagram_paths, 1)]
             else:
-                paths = [(f"reference file {x.file_index}, page {x.page}", x.path) for x in chosen]
+                paths = [(f"reference file {x.file_index}, page {x.page}"
+                          + (f" (for: {', '.join(x.criterion_ids)})" if x.criterion_ids else ""), x.path) for x in chosen]
                 if len(chosen) < info["of"]:
                     out.append(f"(Only the reference pages for this question: {len(chosen)} of {info['of']}.)")
             for label_, p in paths:
@@ -275,11 +277,21 @@ def get_answer_key(
         out: list = [GRADING_RULES, render_rubric(key.question, key.reference_answer, key.rubric, key.total_marks)]
         if key.warnings:
             out.append("Rubric warnings (interpret these items and flag them):\n- " + "\n- ".join(key.warnings))
-        for i, p in enumerate(key.diagram_paths, 1):
+        references.ensure_index(c.db, key, c.user.id)
+        chosen, info = references.select(c.db, key)
+        if chosen is None:  # not indexed (yet): every reference file
+            paths = [(f"reference file {i}", p) for i, p in enumerate(key.diagram_paths, 1)]
+        else:
+            paths = [(f"reference file {x.file_index}, page {x.page}"
+                      + (f" (for: {', '.join(x.criterion_ids)})" if x.criterion_ids else ""), x.path) for x in chosen]
+            if len(chosen) < info["of"]:
+                out.append(f"(Only the reference pages relevant to the rubric: {len(chosen)} of {info['of']}. "
+                           "They are examples, not the only acceptable answers.)")
+        for label_, p in paths:
             try:
-                out += _pages(p, f"reference file {i}", tally=sizes)
+                out += _pages(p, label_, tally=sizes)
             except FileNotFoundError as e:
-                out.append(f"[reference file {i} is missing: {e}]")
+                out.append(f"[{label_} is missing: {e}]")
         _record_read(c, coursework_id, None, "answer_key", out, sizes)
         return out
 

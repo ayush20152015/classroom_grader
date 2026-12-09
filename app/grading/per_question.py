@@ -51,8 +51,9 @@ def student_parts(sub: Submission, seg: dict | None, qk: QuestionKey, all_pages:
     return out, info
 
 
-def shared_parts(db: Session, key: AnswerKey, qk: QuestionKey) -> tuple[list[dict], dict]:
-    refs, info = reference_parts(db, key, qk.question_id)
+def shared_parts(db: Session, key: AnswerKey, qk: QuestionKey, sub: Submission | None = None) -> tuple[list[dict], dict]:
+    from app.grading.references import answer_query
+    refs, info = reference_parts(db, key, qk.question_id, answer_query(db, key, sub, qk.question_id) if sub else None)
     return [{"text": render_rubric(qk.question, qk.reference_answer, qk.rubric, qk.total_marks)}] + refs, info
 
 
@@ -61,7 +62,7 @@ def grade_question(db: Session, key: AnswerKey, sub: Submission, question_id: st
     """Grade one question of one submission with only what it needs. If the chosen pages
     turn out to hold nothing for the question, it is graded again with every page."""
     qk = question_key(key, question_id)
-    shared, ref_info = shared_parts(db, key, qk)
+    shared, ref_info = shared_parts(db, key, qk, sub)
     student, info = student_parts(sub, seg, qk)
     o = grade(qk, sub, provider, parts=(shared, student))
     if info["pages"] and all(c["match"] == "not_attempted" for c in o.breakdown) and o.model:

@@ -95,7 +95,7 @@ def test_grade_jobs_use_the_grader(monkeypatch):
     from app.schemas import ScoreResult
 
     fake = FakeLLM(ScoreResult(criteria=[crit("def", 2), crit("app", 3)]))
-    monkeypatch.setattr(gr, "grade", lambda key, sub: grade(key, sub, provider=fake))
+    monkeypatch.setattr(gr, "grade", lambda key, sub, **kw: grade(key, sub, provider=fake, **kw))
     with SessionLocal() as db:
         u = _user(db)
         db.add(AnswerKey(course_id="c", coursework_id="cwG", total_marks=5, min_marks=0, diagram_paths=[], warnings=[],
@@ -173,7 +173,7 @@ def test_quota_error_pauses_grading_instead_of_failing(monkeypatch):
     import app.grading.router as gr
     from app.grading.providers import RateLimited
 
-    def out_of_quota(key, sub):
+    def out_of_quota(key, sub, **kw):
         raise RateLimited("Gemini daily free quota used up", 3600, True)
 
     monkeypatch.setattr(gr, "grade", out_of_quota)
@@ -207,7 +207,7 @@ def test_quota_error_pauses_grading_instead_of_failing(monkeypatch):
         from app.grading.grader import grade
         from app.schemas import ScoreResult
         fake = FakeLLM(*[ScoreResult(criteria=[crit("a", 2)]) for _ in range(3)])
-        monkeypatch.setattr(gr, "grade", lambda key, sub: grade(key, sub, provider=fake))
+        monkeypatch.setattr(gr, "grade", lambda key, sub, **kw: grade(key, sub, provider=fake, **kw))
         _drain(db)
         assert workqueue.progress(db, parent)["status"] == "done" and fake.calls == 3
 

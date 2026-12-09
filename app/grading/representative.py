@@ -85,6 +85,7 @@ def grade_cluster(db: Session, key: AnswerKey, run: ClusterRun, cluster: dict,
                   provider: Provider | None = None, mode: str | None = None) -> dict:
     """Grade one cluster. Idempotent: members already graded with this answer key are
     skipped, so a retried job carries on where it stopped."""
+    from app.grading.references import grading_parts
     from app.grading.router import save_outcome
 
     mode = mode or get_settings().representative_grading
@@ -96,7 +97,7 @@ def grade_cluster(db: Session, key: AnswerKey, run: ClusterRun, cluster: dict,
     rep_sub = db.get(Submission, cluster["medoid"])
     rep = db.query(Grade).filter_by(submission_id=rep_sub.id).one_or_none()
     if rep is None or rep.answer_key_id != key.id:
-        rep = save_outcome(db, key, rep_sub, grade(key, rep_sub, provider), grading_mode="representative", **where)
+        rep = save_outcome(db, key, rep_sub, grade(key, rep_sub, provider, parts=grading_parts(db, key, rep_sub)), grading_mode="representative", **where)
 
     done = {"reused": 0, "individual": 0, "skipped": 0}
     for m in cluster["members"]:
@@ -126,7 +127,7 @@ def grade_cluster(db: Session, key: AnswerKey, run: ClusterRun, cluster: dict,
             continue
         shadow = {"would_reuse": ok, "proposed_score": rep.score, "why": why} if mode == "shadow" else None
         extra = {"shadow": shadow} if shadow is not None else {}
-        save_outcome(db, key, sub, grade(key, sub, provider), grading_mode="individual",
+        save_outcome(db, key, sub, grade(key, sub, provider, parts=grading_parts(db, key, sub)), grading_mode="individual",
                      verification=verdicts, **where, **extra)
         done["individual"] += 1
     return done

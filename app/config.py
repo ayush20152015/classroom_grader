@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     segment_side: int = 768  # page size sent for matching pages to questions
     reference_token_budget: int = 0  # >0: cap on reference-page tokens per question (needs embeddings)
     reference_max_pages: int = 40
+    rag_top_k: int = 3  # reference pages kept per rubric criterion (0 = send every page of the question)
+    rag_query: str = "criterion"  # criterion (same pages for every student, cache-friendly) | answer
 
     classroom_profile_dir: Path = Path("./classroom_profile")
     publish_output_dir: Path = Path("./publish_output")

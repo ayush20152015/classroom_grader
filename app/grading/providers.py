@@ -13,9 +13,9 @@ from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from app.config import get_settings
-from app.grading.prompts import GRADING_PROMPT, SEGMENT_PROMPT, VERIFY_PROMPT
+from app.grading.prompts import GRADING_PROMPT, REFERENCE_TAG_PROMPT, SEGMENT_PROMPT, VERIFY_PROMPT
 from app.grading.usage import Usage, from_claude, from_gemini
-from app.schemas import ScoreResult, SegmentResult, VerifyResult
+from app.schemas import ReferenceTags, ScoreResult, SegmentResult, VerifyResult
 from app.submissions.files import bytes_block, content_block, read_file
 
 # A "part" is {"text": str} or {"file": path}.
@@ -94,6 +94,9 @@ class ClaudeProvider:
 
     def segment(self, shared, student) -> SegmentResult:
         return self._parse(SEGMENT_PROMPT, SegmentResult, shared, student, get_settings().verify_claude_model, "low")
+
+    def tag_reference(self, shared, student) -> ReferenceTags:
+        return self._parse(REFERENCE_TAG_PROMPT, ReferenceTags, shared, student, get_settings().verify_claude_model, "low")
 
 
 class RateLimited(GradingError):
@@ -249,6 +252,10 @@ class GeminiProvider:
     def segment(self, shared, student, sleep=time.sleep) -> SegmentResult:
         model = get_settings().verify_gemini_model.strip()
         return self._run(shared, student, sleep, SEGMENT_PROMPT, SegmentResult, [model] if model else self.models())
+
+    def tag_reference(self, shared, student, sleep=time.sleep) -> ReferenceTags:
+        model = get_settings().verify_gemini_model.strip()
+        return self._run(shared, student, sleep, REFERENCE_TAG_PROMPT, ReferenceTags, [model] if model else self.models())
 
     def _run(self, shared, student, sleep, system, schema, candidates):
         parts = self.parts(shared, student)

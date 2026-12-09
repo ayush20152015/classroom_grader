@@ -103,6 +103,23 @@ class Fake:
         self.calls.append(("segment", len(pages)))
         return SegmentResult(pages=pages)
 
+    def tag_reference(self, shared, student):
+        """Reference pages: 1 box = q1 (c1), 2 boxes = q2 (c2, c3), 3 = both, 5 = c2."""
+        if self.seg_fail:
+            raise RuntimeError("model down")
+        from app.schemas import ReferencePage, ReferenceTags
+        self.last_usage = Usage(100, 10, 0, 0, 1, "fake-small")
+        pages, n = [], None
+        for p in student:
+            if "text" in p and p["text"].startswith("[page "):
+                n = int(p["text"][6:-1])
+            elif "bytes" in p:
+                q, c = {1: (["q1"], ["c1"]), 2: (["q2"], ["c2", "c3"]), 3: (["q1", "q2"], ["c1", "c2", "c3"]),
+                        5: (["q2"], ["c2"])}.get(ink(p["bytes"]), ([], []))
+                pages.append(ReferencePage(page=n, question_ids=q, criterion_ids=c, confidence="high"))
+        self.calls.append(("tag_reference", len(pages)))
+        return ReferenceTags(pages=pages)
+
     def __call__(self, shared, student):
         rubric = shared[0]["text"]
         ids = [c["id"] for c in RUBRIC if f"id={c['id']} " in rubric]
@@ -231,9 +248,10 @@ def test_reference_pages_are_tagged_and_selected_per_question():
         fake = Fake()
         references.index_key(db, key, provider=fake)
         chunks = references.pages(db, kid)
-        assert len(chunks) == 5 and fake.calls == [("segment", 3)]  # the blank page and the teacher's file aren't sent
-        tags = {(c.file_index, c.page): (c.question_ids, c.tagged_by) for c in chunks}
-        assert tags[(1, 1)] == (["q1"], "llm") and tags[(1, 2)] == (["q2"], "llm") and tags[(2, 1)] == (["q2"], "teacher")
+        assert len(chunks) == 5 and fake.calls == [("tag_reference", 4)]  # the blank page isn't sent
+        tags = {(c.file_index, c.page): (c.question_ids, c.criterion_ids, c.tagged_by) for c in chunks}
+        assert tags[(1, 1)] == (["q1"], ["c1"], "llm") and tags[(1, 2)] == (["q2"], ["c2", "c3"], "llm")
+        assert tags[(2, 1)] == (["q2"], ["c2"], "teacher")
         q1, info = references.select(db, key, "q1")
         assert [(c.file_index, c.page) for c in q1] == [(1, 1), (1, 4)]
         q2, _ = references.select(db, key, "q2")

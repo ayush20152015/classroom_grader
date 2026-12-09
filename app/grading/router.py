@@ -79,7 +79,8 @@ def grade_one(db: Session, key, sub: Submission, skip_clustered: bool = False) -
     if is_multi(key):
         from app.grading.per_question import grade_submission as grade_by_question
         return grade_by_question(db, key, sub, skip_clustered=skip_clustered)
-    return save_outcome(db, key, sub, grade(key, sub))
+    from app.grading.references import grading_parts
+    return save_outcome(db, key, sub, grade(key, sub, parts=grading_parts(db, key, sub)))
 
 
 def _claude_app_mode():
@@ -119,6 +120,8 @@ def grade_all(req: BatchRequest, db: Session = Depends(get_db), user: User = Dep
     """Queue grading jobs (one per submission); poll GET /jobs/{job_id}."""
     _claude_app_mode()
     key = _key_or_404(db, req.coursework_id)
+    from app.grading.references import ensure_index
+    ensure_index(db, key, user.id)  # keys saved before indexing existed; grade jobs wait for it
     if existing := workqueue.active_group(db, "group", f"grade:{req.coursework_id}"):
         return {"job_id": existing.id}
     subs = db.query(Submission).filter_by(coursework_id=req.coursework_id)

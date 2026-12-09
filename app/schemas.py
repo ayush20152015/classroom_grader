@@ -80,3 +80,16 @@ class PageQuestions(BaseModel):
 
 class SegmentResult(BaseModel):
     pages: list[PageQuestions]
+
+
+class ReferencePage(BaseModel):
+    """Which questions and rubric criteria a page of the teacher's reference material is for."""
+
+    page: int
+    question_ids: list[str]
+    criterion_ids: list[str]  # empty: nothing on the page supports a criterion (cover page etc.)
+    confidence: Literal["high", "low"]
+
+
+class ReferenceTags(BaseModel):
+    pages: list[ReferencePage]

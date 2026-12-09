@@ -234,6 +234,7 @@ class ReferenceChunk(Base):
     width: Mapped[int] = mapped_column(Integer, default=0)
     height: Mapped[int] = mapped_column(Integer, default=0)
     question_ids: Mapped[list] = mapped_column(JSON, default=list)  # [] = not tied to one question
+    criterion_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)  # rubric criteria it is evidence for
     tagged_by: Mapped[str] = mapped_column(String, default="")  # teacher | llm | embedding | only_question
     confidence: Mapped[str] = mapped_column(String, default="high")
     blank: Mapped[bool] = mapped_column(Boolean, default=False)
