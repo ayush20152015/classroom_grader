@@ -98,6 +98,14 @@ Owner's goal: teachers who can't run commands sign in to the Render app, and **C
    been called. Suggested rollout: `shadow` on a few past assignments, check the
    shadow false-equivalence rate and calibration, then `on`.
 
+9. Owner asked to build the two missing pieces: several questions per assignment and
+   retrieval of reference material (RAG). Built on the same branch:
+   `app/grading/{questions,segmentation,references,per_question}.py`, tables
+   `question_grades` and `reference_chunks`, columns `answer_keys.questions/file_questions`,
+   `submissions.segments`, `grades.parts`, `cluster_runs.question_id`; job `index_key`;
+   answer key form with questions; connector tools take `question_id`. Retrieval is per
+   question (not per student) on purpose, to keep prompt caching. Tested with fakes only.
+
 ## Testing
 
 `pip install -e ".[dev]"` then `pytest -q`. Tests use SQLite and fake Classroom clients;

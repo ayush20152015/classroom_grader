@@ -11,12 +11,13 @@ from app.answer_key.validator import validate
 from app.auth.router import current_user
 from app.db import get_db
 from app.models import AnswerKey
-from app.schemas import RubricItem
+from app.schemas import Question, RubricItem
 from app.storage import store
 from app.submissions.files import prepare_image
 
 router = APIRouter(tags=["answer-key"])
 _rubric_adapter = TypeAdapter(list[RubricItem])
+_questions_adapter = TypeAdapter(list[Question])
 
 
 @router.post("/courses/{course_id}/assignments/{coursework_id}/answer-key", status_code=201)
@@ -29,23 +30,36 @@ async def upload_answer_key(
     question: str = Form(""),
     reference_answer: str = Form(""),
     diagrams: list[UploadFile] = File(default=[], description="Reference diagrams / answer pages (images or PDF)"),
+    questions: str = Form("", description='Several questions: JSON [{"id","label","text","reference_answer"}]; '
+                                          "each rubric item then has a question_id"),
+    question_files: list[UploadFile] = File(default=[], description="Reference files that belong to one question"),
+    question_files_for: str = Form("", description="JSON list: the question id of each question_files entry"),
     db: Session = Depends(get_db),
-    _user=Depends(current_user),
+    user=Depends(current_user),
 ):
     try:
         items = _rubric_adapter.validate_python(json.loads(rubric))
     except (json.JSONDecodeError, ValidationError) as e:
         raise HTTPException(422, {"errors": [f"Invalid rubric JSON: {e}"]})
+    try:
+        qs = _questions_adapter.validate_python(json.loads(questions)) if questions.strip() else []
+        files_for = json.loads(question_files_for) if question_files_for.strip() else []
+    except (json.JSONDecodeError, ValidationError) as e:
+        raise HTTPException(422, {"errors": [f"Invalid questions JSON: {e}"]})
+    if len(qs) == 1:  # one question is the ordinary case
+        qs, items = [], [i.model_copy(update={"question_id": None}) for i in items]
+    if len(files_for) != len(question_files) or any(f not in {q.id for q in qs} for f in files_for):
+        raise HTTPException(422, {"errors": ["Each question file needs the id of one of the questions"]})
 
-    errors, warnings = validate(items, total_marks)
+    errors, warnings = validate(items, total_marks, qs)
     if min_marks >= total_marks:
         errors.append("min_marks must be below total_marks")
     if errors:
         raise HTTPException(422, {"errors": errors, "warnings": warnings})
 
-    paths = []
+    paths, file_questions = [], {}
     with tempfile.TemporaryDirectory() as tmp:
-        for f in diagrams:
+        for f, for_q in [(f, None) for f in diagrams] + list(zip(question_files, files_for)):
             ctype = f.content_type or ""
             if not (ctype.startswith("image/") or ctype == "application/pdf"):
                 raise HTTPException(422, {"errors": [f"{f.filename} is not an image or PDF"]})
@@ -57,6 +71,8 @@ async def upload_answer_key(
                 except OSError:
                     raise HTTPException(422, {"errors": [f"{f.filename} could not be opened as an image"]})
             paths.append(store().put(f"answer_keys/{coursework_id}/{p.name}", p.read_bytes()))
+            if for_q:
+                file_questions[paths[-1]] = for_q
 
     key = AnswerKey(
         course_id=course_id,
@@ -68,10 +84,21 @@ async def upload_answer_key(
         rubric=[i.model_dump() for i in items],
         diagram_paths=paths,
         warnings=warnings,
+        questions=[q.model_dump() for q in qs] or None,
+        file_questions=file_questions or None,
     )
     db.add(key)
     db.commit()
-    return {"key_id": key.id, "warnings": warnings}
+    from app.grading import references
+
+    if references.wanted(key):  # reference pages tagged by question, for retrieval
+        from app import workqueue
+        from app.models import Job
+        db.add(Job(kind="index_key", ref=str(key.id), label="answer key", user_id=getattr(user, "id", None),
+                   payload={"key_id": key.id}))
+        db.commit()
+        workqueue.notify()
+    return {"key_id": key.id, "warnings": warnings, "questions": len(qs) or 1}
 
 
 def latest_key(db: Session, coursework_id: str) -> AnswerKey | None:
@@ -96,5 +123,7 @@ def get_answer_key(course_id: str, coursework_id: str, db: Session = Depends(get
         "min_marks": key.min_marks,
         "rubric": key.rubric,
         "files": [Path(p).name for p in key.diagram_paths],
+        "questions": key.questions or [],
+        "file_questions": {Path(p).name: q for p, q in (key.file_questions or {}).items()},
         "warnings": key.warnings,
     }

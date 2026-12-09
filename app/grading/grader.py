@@ -100,7 +100,9 @@ def _zero(key, reason: str) -> list[CriterionResult]:
     ]
 
 
-def grade(key, sub, provider: Provider | None = None) -> GradeOutcome:
+def grade(key, sub, provider: Provider | None = None, parts=None) -> GradeOutcome:
+    """Grade one submission against `key` (an AnswerKey, or one question of it). parts:
+    the model input (shared, student) when the caller built it, e.g. one question's pages."""
     # Nothing to grade → 0 without asking the model.
     if sub.status == "no_response":
         return _outcome(key, _zero(key, "No submission"), [])
@@ -111,7 +113,7 @@ def grade(key, sub, provider: Provider | None = None) -> GradeOutcome:
         return _outcome(key, _zero(key, "Turned in empty: no answer text or files"), [])
 
     provider = provider or get_provider()
-    shared, student = build_parts(key, sub)
+    shared, student = parts or build_parts(key, sub)
 
     usage = Usage()
 

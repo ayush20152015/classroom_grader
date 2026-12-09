@@ -288,6 +288,22 @@ Off by default; nothing changes unless you set it. Plan and reasoning: `docs/gra
 
 How it works: after a fetch, each submission is embedded (one vector per page, cached by content hash, blank pages skipped, mean-pooled per submission). "Find similar answers" on the Grade tab groups them; each group's medoid (a real answer) is graded in full; every other member gets a verification call (rubric + the representative's marks and evidence + the member's pages). Any criterion that is "different" or "unsure", an unreadable attachment, or a representative waiting for review means the member is graded in full. Outliers are always graded in full. Every grade records how it was made (`grading_mode`, cluster, representative, verdicts, prompt version, tokens), and teacher changes feed the false-equivalence rate shown on the Grade tab. In the Claude app, the connector offers `grading_plan`, `get_grade` and `save_verified_reuse`, with the same checks enforced on the server.
 
+### Assignments with several questions, and retrieving only the reference pages a question needs
+
+On the Answer key tab, tick "This assignment has several questions", list them (label as students write it, e.g. `1`, `Q2`, `3(a)`; question; reference answer; optional reference files for that question) and pick each rubric row's question. Keys without questions work exactly as before.
+
+- **Splitting answers by question** (`app/grading/segmentation.py`): typed answers are split at the labels ("Q1.", "2)", "Question 3:"). Pages are matched to questions by a cheap model call on small page images (`SEGMENT_METHOD=llm`, the default with an AI key), or by comparing page and question embeddings (`embedding`, used in Claude-app mode). A page the model is unsure about goes to every question it might belong to; a question with no page found, or a failed split, gets every page. If a question's chosen pages turn out to hold nothing, it is graded again with every page.
+- **Reference retrieval** (`app/grading/references.py`): when the key is saved, its reference files are split into pages and each page is tagged with its question (files attached to one question are tagged by you). Grading question 2 then sends only question 2's reference pages. The choice depends on the question only, never the student, so the prompt cache still works. `REFERENCE_TOKEN_BUDGET` (default 0 = off) caps reference tokens per question, dropping the pages least similar to the question first (needs embeddings).
+- **Grading** (`app/grading/per_question.py`): one call per question with its criteria, reference pages and the student's pages; the question grades are combined into one grade, checked against the whole rubric. Each grade shows which pages were used per question. Similar-answer groups and reuse work per question.
+- **Claude app**: Claude grades one question at a time across students (`get_answer_key`, `read_submission`, `save_grade`, `grading_plan` and `save_verified_reuse` take `question_id`), so a chat holds one question's reference pages and students' pages for it.
+
+| Setting | Default | |
+|---|---|---|
+| `SEGMENT_METHOD` | `auto` | `llm` with an AI key, else `embedding` |
+| `SEGMENT_SIDE` | `768` | page size sent for matching pages to questions |
+| `REFERENCE_TOKEN_BUDGET` | `0` | per-question cap on reference-page tokens |
+| `REFERENCE_MAX_PAGES` | `40` | pages indexed per reference file |
+
 ### Non-functional requirements
 
 - **Scalability:** stateless web tier; scale web on traffic and workers on queue length (`WORKER_THREADS=0` on web, `python -m app.worker` for workers). Grading throughput is capped by the LLM quota.

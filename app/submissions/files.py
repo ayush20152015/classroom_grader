@@ -91,6 +91,26 @@ def content_block(path: str) -> dict:
     return {"type": block_type, "source": {"type": "base64", "media_type": media, "data": b64}}
 
 
+def bytes_block(data: bytes, media: str = "image/jpeg") -> dict:
+    """A Claude image block from bytes already in memory (e.g. one rendered PDF page)."""
+    return {"type": "image", "source": {"type": "base64", "media_type": media,
+                                         "data": base64.standard_b64encode(data).decode()}}
+
+
+def submission_pages(file_paths: list[str], max_side: int = MAX_SIDE, max_pages: int = 15) -> list[tuple[int, int, bytes, int, int]]:
+    """Every page of a submission's files, numbered 1.. across all files in order (the
+    numbering embeddings and splitting by question share): [(page, file_index, jpeg, w, h)]."""
+    out, n = [], 0
+    for fi, key in enumerate(file_paths, 1):
+        pages, _ = page_images(key, max_side=max_side, max_pages=max_pages)
+        for data, w, h in pages:
+            n += 1
+            if n > max_pages:
+                return out
+            out.append((n, fi, data, w, h))
+    return out
+
+
 def page_images(key: str, max_side: int = MAX_SIDE, max_pages: int = 15) -> tuple[list[tuple[bytes, int, int]], int]:
     """A stored file as JPEG page images: ([(jpeg bytes, width, height)], total pages).
     Images are one page; PDFs are rendered page by page (at most max_pages)."""

@@ -235,25 +235,59 @@ async function tabKey({ courseId, workId, work, show }) {
     ${key?.warnings?.length ? `<div class="notice warn">The model will interpret these vague criteria (grades using them are flagged for your review):<ul>${key.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
     <div id="key-errors"></div>
     <form id="key-form" class="card">
-      <div class="field"><label>Question</label><textarea name="question" placeholder="What did you ask the students?">${esc(key?.question)}</textarea></div>
-      <div class="field"><label>Reference answer (optional)</label><textarea name="reference_answer" placeholder="A model answer helps the grader understand your rubric.">${esc(key?.reference_answer)}</textarea></div>
+      <label class="check" style="display:flex;gap:.5rem;align-items:center;margin-bottom:.8rem"><input type="checkbox" id="multi" ${key?.questions?.length ? "checked" : ""}>
+        <span>This assignment has several questions <span class="muted small">(each is graded on its own, with only its own reference pages: fewer tokens)</span></span></label>
+      <div class="field"><label id="q-label">Question</label><textarea name="question" placeholder="What did you ask the students?">${esc(key?.question)}</textarea></div>
+      <div class="field" id="single-ref"><label>Reference answer (optional)</label><textarea name="reference_answer" placeholder="A model answer helps the grader understand your rubric.">${esc(key?.reference_answer)}</textarea></div>
+      <div id="questions" hidden>
+        <div class="section-title"><h2>Questions</h2></div>
+        <p class="hint" style="margin:0 0 .6rem">Label = how students number it on their sheet (e.g. 1, Q2, 3(a)). Reference files attached here are used only for that question.</p>
+        <div id="q-list"></div>
+        <div class="btn-row" style="margin:.5rem 0 1.5rem"><button type="button" class="btn small" id="add-q">+ Add question</button></div>
+      </div>
       <div class="section-title"><h2>Rubric</h2><span class="rubric-total" id="rubric-total">Total <b id="rubric-sum">0</b></span></div>
       <p class="hint" style="margin:0 0 .6rem">One row per thing that earns marks. Be specific: the grader only awards what's written here.</p>
-      <div class="table-wrap"><table class="rubric"><thead><tr><th></th><th>Criterion</th><th>Marks</th><th class="hide-sm">Diagram</th><th></th></tr></thead>
+      <div class="table-wrap"><table class="rubric"><thead><tr><th></th><th class="qcol">Question</th><th>Criterion</th><th>Marks</th><th class="hide-sm">Diagram</th><th></th></tr></thead>
         <tbody id="rubric-rows"></tbody></table></div>
       <div class="btn-row" style="margin:.5rem 0 1.5rem"><button type="button" class="btn small" id="add-row">+ Add criterion</button></div>
       <div class="row">
         <div class="field"><label>Total marks</label><input type="number" step="any" min="0" name="total_marks" value="${esc(key?.total_marks ?? work?.max_points ?? "")}" required></div>
         <div class="field"><label>Minimum marks (for normalising, usually 0)</label><input type="number" step="any" min="0" name="min_marks" value="${esc(key?.min_marks ?? 0)}"></div>
       </div>
-      <div class="field"><label>Reference diagrams / answer pages (images or PDF, optional)</label><input type="file" name="diagrams" multiple accept="image/*,application/pdf"></div>
+      <div class="field"><label id="shared-files-label">Reference diagrams / answer pages (images or PDF, optional)</label><input type="file" name="diagrams" multiple accept="image/*,application/pdf"></div>
       <div class="btn-row"><button class="btn primary" type="submit">Save answer key</button></div>
     </form>`;
 
   const tbody = $("#rubric-rows");
+  let qn = 0;
+  const qCards = () => [...document.querySelectorAll("#q-list .qcard")];
+  const multiOn = () => $("#multi").checked;
+  const qOptions = (sel) => qCards().map((c) => `<option value="${c.dataset.qid}" ${c.dataset.qid === sel ? "selected" : ""}>${esc(c.querySelector(".qlabel").value || c.dataset.qid)}</option>`).join("");
+  const refreshSelects = () => tbody.querySelectorAll(".qsel").forEach((s) => { const v = s.value; s.innerHTML = qOptions(v); if (v) s.value = v; });
+  const addQuestion = (q = {}) => {
+    qn = Math.max(qn, ...qCards().map((c) => parseInt(c.dataset.qid.slice(1)) || 0)) + 1;
+    const card = document.createElement("div");
+    card.className = "qcard card"; card.dataset.qid = q.id || `q${qn}`;
+    card.style.cssText = "padding:.8rem;margin-bottom:.6rem";
+    card.innerHTML = `<div class="row"><div class="field" style="max-width:9rem"><label>Label</label><input type="text" class="qlabel" value="${esc(q.label ?? String(qn))}"></div>
+      <div class="field"><label>Question</label><textarea class="qtext" rows="2">${esc(q.text)}</textarea></div></div>
+      <div class="field"><label>Reference answer (optional)</label><textarea class="qref" rows="2">${esc(q.reference_answer)}</textarea></div>
+      <div class="btn-row"><input type="file" class="qfiles" multiple accept="image/*,application/pdf"><span class="spacer"></span><button type="button" class="btn small danger">Remove question</button></div>`;
+    card.querySelector(".danger").onclick = () => { card.remove(); refreshSelects(); };
+    card.querySelector(".qlabel").oninput = refreshSelects;
+    $("#q-list").appendChild(card); refreshSelects();
+  };
+  const showMulti = () => {
+    const on = multiOn();
+    $("#questions").hidden = !on; $("#single-ref").hidden = on;
+    $("#q-label").textContent = on ? "Instructions for the whole assignment (optional)" : "Question";
+    $("#shared-files-label").textContent = on ? "Reference files for several questions (each page is matched to its question)" : "Reference diagrams / answer pages (images or PDF, optional)";
+    document.querySelectorAll(".qcol").forEach((td) => (td.hidden = !on));
+    if (on && !qCards().length) { addQuestion(); addQuestion(); }
+  };
   const addRow = (r = {}) => {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td class="idx"></td><td><input type="text" class="crit" placeholder="e.g. States Newton's second law with the formula F = ma" value="${esc(r.criterion)}"></td>
+    tr.innerHTML = `<td class="idx"></td><td class="qcol"><select class="qsel">${qOptions(r.question_id)}</select></td><td><input type="text" class="crit" placeholder="e.g. States Newton's second law with the formula F = ma" value="${esc(r.criterion)}"></td>
       <td><input type="number" step="any" min="0" class="num marks" value="${esc(r.marks)}"></td>
       <td class="hide-sm"><input type="checkbox" class="diag" ${r.is_diagram ? "checked" : ""}></td>
       <td><button type="button" class="btn small danger" title="Remove">✕</button></td>`;
@@ -269,21 +303,33 @@ async function tabKey({ courseId, workId, work, show }) {
     $("#rubric-total").className = "rubric-total" + (Number.isFinite(target) && total ? (Math.abs(total - target) < 1e-9 ? " match" : " off") : "");
     tbody.querySelectorAll("tr").forEach((tr, i) => (tr.firstElementChild.textContent = i + 1));
   };
-  rows.forEach(addRow); sum();
+  (key?.questions || []).forEach(addQuestion);
+  rows.forEach(addRow); sum(); showMulti();
+  $("#multi").onchange = showMulti;
+  $("#add-q").onclick = () => addQuestion();
   $("#key-form").elements.total_marks.oninput = sum;
   $("#add-row").onclick = () => addRow();
 
   $("#key-form").onsubmit = async (ev) => {
     ev.preventDefault();
     const form = ev.target;
+    const multi = multiOn() && qCards().length > 1;
     const rubric = [...tbody.querySelectorAll("tr")]
-      .map((tr, i) => ({ id: `c${i + 1}`, criterion: tr.querySelector(".crit").value.trim(), marks: parseFloat(tr.querySelector(".marks").value), is_diagram: tr.querySelector(".diag").checked }))
+      .map((tr, i) => ({ id: `c${i + 1}`, criterion: tr.querySelector(".crit").value.trim(), marks: parseFloat(tr.querySelector(".marks").value), is_diagram: tr.querySelector(".diag").checked,
+        question_id: multi ? tr.querySelector(".qsel").value || null : null }))
       .filter((r) => r.criterion || r.marks);
     if (rubric.some((r) => !(r.marks > 0) || !r.criterion)) { toast("Each criterion needs a description and marks above 0", true); return; }
     const fd = new FormData();
     fd.append("rubric", JSON.stringify(rubric));
     ["question", "reference_answer", "total_marks", "min_marks"].forEach((n) => fd.append(n, form.elements[n].value));
     [...form.elements.diagrams.files].forEach((f) => fd.append("diagrams", f));
+    if (multi) {
+      const qs = qCards().map((c) => ({ id: c.dataset.qid, label: c.querySelector(".qlabel").value.trim(), text: c.querySelector(".qtext").value.trim(), reference_answer: c.querySelector(".qref").value.trim() }));
+      fd.append("questions", JSON.stringify(qs));
+      const forQ = [];
+      qCards().forEach((c) => [...c.querySelector(".qfiles").files].forEach((f) => { fd.append("question_files", f); forQ.push(c.dataset.qid); }));
+      fd.append("question_files_for", JSON.stringify(forQ));
+    }
     await busy(form.querySelector("[type=submit]"), "Saving…", async () => {
       try {
         const res = await api(`/courses/${courseId}/assignments/${workId}/answer-key`, { method: "POST", body: fd });
@@ -316,6 +362,7 @@ function detailHtml(r) {
     ${r.feedback ? `<div class="notice ok">Feedback for the student: ${esc(r.feedback)}</div>` : ""}
     ${r.grading_mode === "verified_reuse" ? `<div class="notice info">Same marks as a similar answer (${esc(nameOf(r.representative_submission_id))}), after checking every criterion. Change the score if you disagree.</div>` : ""}
     ${r.shadow ? `<div class="small muted">Trial run: reusing the similar answer's marks would ${r.shadow.would_reuse ? `have given ${fmt(r.shadow.proposed_score)}` : "not have been allowed"} (${esc(r.shadow.why)}).</div>` : ""}
+    ${r.parts?.length ? `<div class="small muted" style="margin-bottom:.4rem">${r.parts.map((p) => `Q${esc(p.label)}: ${fmt(p.score)}${p.grading_mode === "verified_reuse" ? ` (same as ${esc(nameOf(p.representative_submission_id))})` : ""}${p.pages?.pages?.length ? ` · pages ${p.pages.pages.join(", ")}` : p.pages?.why ? ` · ${esc(p.pages.why)}` : ""}`).join(" · ")}</div>` : ""}
     ${r.review_reasons?.length ? `<div class="notice warn">Why it needs review:<ul>${r.review_reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
     ${r.breakdown.map((c) => `<div class="crit">
       <div class="mk">${fmt(c.awarded)}</div>
@@ -478,8 +525,9 @@ async function similarPanel(workId, key, show) {
     ? `<p class="small muted">Tokens used on this assignment: ${fmt(u.total.input_tokens)} in, ${fmt(u.total.output_tokens)} out${Object.values(u.by_step || {}).some((x) => x.estimated) ? " (partly estimated)" : ""}${u.tokens_per_graded_submission ? ` · about ${fmt(u.tokens_per_graded_submission)} per graded student` : ""}.</p>` : "";
   if (!box) return;
   if (g.mode === "off") { box.innerHTML = usageLine ? `<div class="card">${usageLine}</div>` : ""; return; }
-  const run = g.run;
-  const ev = run?.evaluation;
+  const runs = g.questions ? g.questions.filter((q) => q.clusters) : g.run ? [g.run] : [];
+  const run = runs[0];
+  const ev = g.run?.evaluation;
   const person = (m) => `${esc(m.student)}${m.score == null ? "" : ` <span class="muted small">${fmt(m.score)}${m.grading_mode === "verified_reuse" ? " ✓same" : ""}</span>`}`;
   box.innerHTML = `<div class="card">
     <h2>Similar answers</h2>
@@ -489,10 +537,11 @@ async function similarPanel(workId, key, show) {
       <button class="btn" id="find-similar" ${key ? "" : "disabled"}>Find similar answers</button>
       <span class="small muted">${g.embedded} of ${g.submissions} answers analysed</span>
     </div>
-    ${run ? `<p class="small muted">${run.clusters.length} group(s), ${run.outliers.length} answer(s) graded on their own.</p>
-      ${run.clusters.map((c) => `<details><summary><b>Group ${esc(c.cluster_id)}</b> · ${c.members.length} students · graded in full: ${esc(c.representative.student)}</summary>
+    ${run ? `${runs.map((r) => `${r.question ? `<h3 style="margin:.8rem 0 .3rem">Question ${esc(r.question)}</h3>` : ""}
+      <p class="small muted">${r.clusters.length} group(s), ${r.outliers.length} answer(s) graded on their own.</p>
+      ${r.clusters.map((c) => `<details><summary><b>Group ${esc(c.cluster_id)}</b> · ${c.members.length} students · graded in full: ${esc(c.representative.student)}</summary>
         <ul>${c.members.map((m) => `<li>${person(m)} <span class="muted small">similarity ${fmt(m.similarity)}</span></li>`).join("")}</ul></details>`).join("")}
-      ${run.outliers.length ? `<details><summary>Graded on their own (${run.outliers.length})</summary><ul>${run.outliers.map((o) => `<li>${person(o)} <span class="muted small">${esc(o.reason)}</span></li>`).join("")}</ul></details>` : ""}
+      ${r.outliers.length ? `<details><summary>Graded on their own (${r.outliers.length})</summary><ul>${r.outliers.map((o) => `<li>${person(o)} <span class="muted small">${esc(o.reason)}</span></li>`).join("")}</ul></details>` : ""}`).join("")}
       ${ev && (ev.members_compared || ev.reused_grades || ev.shadow_would_reuse) ? `<p class="small muted">Check against your approved grades:
         ${ev.cluster_purity != null ? `same total as the group's graded answer ${fmt(ev.cluster_purity * 100)}%` : ""}
         ${ev.false_equivalence_rate != null ? ` · reused marks you changed ${fmt(ev.false_equivalence_rate * 100)}%` : ""}

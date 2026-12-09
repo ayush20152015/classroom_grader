@@ -15,6 +15,8 @@ Every grade records how it was made (grading_mode, cluster, representative, verd
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -22,11 +24,11 @@ from app.grading.grader import GradingError, _outcome, build_parts, grade
 from app.grading.providers import Provider, get_provider
 from app.grading.usage import Usage
 from app.grading.usage import record as record_usage
-from app.models import AnswerKey, ClusterRun, Grade, Submission
+from app.models import AnswerKey, ClusterRun, Grade, QuestionGrade, Submission
 from app.schemas import CriterionResult, VerifyResult
 
 
-def _rep_summary(key: AnswerKey, rep: Grade, rep_name: str) -> str:
+def _rep_summary(key, rep, rep_name: str) -> str:
     marks = {r["id"]: r["marks"] for r in key.rubric}
     lines = [f"REPRESENTATIVE ANSWER (already graded in detail; student: {rep_name}):"]
     for c in rep.breakdown:
@@ -51,8 +53,14 @@ def verdicts_for(key: AnswerKey, result: VerifyResult) -> list[dict]:
              "note": got[r["id"]].note if r["id"] in got else "no verdict returned"} for r in key.rubric]
 
 
-def reuse_allowed(verdicts: list[dict], rep: Grade, sub: Submission) -> tuple[bool, str]:
-    if rep.needs_review and not rep.approved:
+def _flagged(rep) -> bool:
+    if isinstance(rep, QuestionGrade):  # one question's marks: flagged if any criterion is
+        return bool(rep.problems) or any(c.get("needs_review") for c in rep.breakdown)
+    return bool(rep.needs_review and not rep.approved)
+
+
+def reuse_allowed(verdicts: list[dict], rep, sub: Submission) -> tuple[bool, str]:
+    if _flagged(rep):
         return False, "representative's grade is waiting for review"
     if sub.skipped_files:
         return False, "an attachment couldn't be read"
@@ -62,7 +70,7 @@ def reuse_allowed(verdicts: list[dict], rep: Grade, sub: Submission) -> tuple[bo
     return True, "every criterion verified the same as the representative"
 
 
-def reused_outcome(key: AnswerKey, rep: Grade, rep_name: str, sub: Submission, verdicts: list[dict]):
+def reused_outcome(key, rep, rep_name: str, sub: Submission, verdicts: list[dict]):
     notes = {v["criterion_id"]: v["note"] for v in verdicts}
     criteria = [CriterionResult(**(c | {
         "evidence": f"Same as the representative ({rep_name}): {notes.get(c['criterion_id'], '')}".strip(),
@@ -81,6 +89,8 @@ def grade_cluster(db: Session, key: AnswerKey, run: ClusterRun, cluster: dict,
 
     mode = mode or get_settings().representative_grading
     provider = provider or get_provider()
+    if run.question_id:
+        return _grade_question_cluster(db, key, run, cluster, provider, mode)
     where = {"cluster_run_id": run.id, "cluster_id": cluster["cluster_id"],
              "representative_submission_id": cluster["medoid"]}
     rep_sub = db.get(Submission, cluster["medoid"])
@@ -119,4 +129,68 @@ def grade_cluster(db: Session, key: AnswerKey, run: ClusterRun, cluster: dict,
         save_outcome(db, key, sub, grade(key, sub, provider), grading_mode="individual",
                      verification=verdicts, **where, **extra)
         done["individual"] += 1
+    return done
+
+
+def _grade_question_cluster(db: Session, key: AnswerKey, run: ClusterRun, cluster: dict, provider, mode: str) -> dict:
+    """One question's group: as grade_cluster, on that question's marks only. Each
+    student's Grade is (re)combined once all their questions are graded."""
+    from app.grading.per_question import (assemble, grade_question, save_question, shared_parts,
+                                          student_parts)
+    from app.grading.questions import question_key
+    from app.grading.segmentation import segment_submission
+
+    qid = run.question_id
+    qk = question_key(key, qid)
+    where = {"cluster_run_id": run.id, "cluster_id": cluster["cluster_id"],
+             "representative_submission_id": cluster["medoid"]}
+
+    def existing(sid):
+        return db.query(QuestionGrade).filter_by(submission_id=sid, question_id=qid, answer_key_id=key.id).one_or_none()
+
+    seg_of = lambda s: segment_submission(db, key, s, provider=provider if hasattr(provider, "segment") else None)  # noqa: E731
+    rep_sub = db.get(Submission, cluster["medoid"])
+    rep = existing(rep_sub.id)
+    if rep is None:
+        o, info = grade_question(db, key, rep_sub, qid, provider, seg_of(rep_sub))
+        rep = save_question(db, key, rep_sub, qid, o, grading_mode="representative", pages=info, **where)
+        assemble(db, key, rep_sub)
+    rep_view = SimpleNamespace(breakdown=rep.breakdown, model=rep.model)
+
+    done = {"reused": 0, "individual": 0, "skipped": 0}
+    for m in cluster["members"]:
+        sid = m["submission_id"]
+        sub = db.get(Submission, sid)
+        if sid == rep_sub.id:
+            continue
+        if sub is None or existing(sid) is not None:
+            done["skipped"] += 1
+            continue
+        seg = seg_of(sub)
+        shared, _ = shared_parts(db, key, qk)
+        shared = shared[:1] + [{"text": _rep_summary(qk, rep_view, rep_sub.student_name)}]  # no reference pages
+        student, info = student_parts(sub, seg, qk)
+        try:
+            verdicts = verdicts_for(qk, provider.verify(shared, student))
+        except GradingError as e:
+            verdicts = [{"criterion_id": r["id"], "verdict": "unsure", "note": f"verification failed: {e}"} for r in qk.rubric]
+        finally:
+            used = getattr(provider, "last_usage", Usage())
+            if used.calls:
+                record_usage(db, sub.coursework_id, "verify", used, sid)
+        ok, why = reuse_allowed(verdicts, rep, sub)
+        if mode == "on" and ok:
+            o = reused_outcome(qk, rep_view, rep_sub.student_name, sub, verdicts)
+            o.model = rep.model or ""
+            save_question(db, key, sub, qid, o, grading_mode="verified_reuse", verification=verdicts,
+                          pages=info, feedback=rep.feedback, **where)
+            done["reused"] += 1
+        else:
+            proposed = sum(float(c["awarded"]) for c in rep.breakdown)
+            shadow = {"would_reuse": ok, "proposed_score": proposed, "why": why} if mode == "shadow" else None
+            o, info = grade_question(db, key, sub, qid, provider, seg)
+            save_question(db, key, sub, qid, o, grading_mode="individual", verification=verdicts,
+                          shadow=shadow, pages=info, **where)
+            done["individual"] += 1
+        assemble(db, key, sub)
     return done

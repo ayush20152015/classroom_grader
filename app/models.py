@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -29,6 +29,10 @@ class AnswerKey(Base):
     rubric: Mapped[list] = mapped_column(JSON)  # list[RubricItem] as dicts
     diagram_paths: Mapped[list] = mapped_column(JSON, default=list)
     warnings: Mapped[list] = mapped_column(JSON, default=list)
+    # several questions: [{"id","label","text","reference_answer"}]; None/[] = one question
+    questions: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # reference files given for one question: {path: question_id}; others are tagged by page
+    file_questions: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
@@ -44,6 +48,8 @@ class Submission(Base):
     file_paths: Mapped[list] = mapped_column(JSON, default=list)  # pages/PDFs Claude reads
     skipped_files: Mapped[list] = mapped_column(JSON, default=list)  # attachments it can't read
     content_hash: Mapped[str | None] = mapped_column(String, nullable=True)  # of the text + files, for caches
+    # which pages / text answer which question (app/grading/segmentation.py)
+    segments: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class Grade(Base):
@@ -72,6 +78,8 @@ class Grade(Base):
     usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # tokens spent on this grade
     model_score: Mapped[float | None] = mapped_column(Float, nullable=True)  # before any teacher change
     teacher_changed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # several questions: how each question's marks were made [{"question_id","grading_mode",...}]
+    parts: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class ConnectorKey(Base):
@@ -161,6 +169,7 @@ class ClusterRun(Base):
     preprocessing_version: Mapped[str] = mapped_column(String)
     method: Mapped[str] = mapped_column(String)
     threshold: Mapped[float] = mapped_column(Float)
+    question_id: Mapped[str | None] = mapped_column(String, nullable=True)  # None: the whole answer
     # [{"cluster_id", "medoid", "members": [{"submission_id", "similarity"}]}]
     clusters: Mapped[list] = mapped_column(JSON, default=list)
     outliers: Mapped[list] = mapped_column(JSON, default=list)  # [{"submission_id", "reason"}]
@@ -182,4 +191,52 @@ class UsageEvent(Base):
     cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
     estimated: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class QuestionGrade(Base):
+    """One question's marks for one submission (assignments with several questions). When
+    every question has one for the current answer key, they become the submission's Grade."""
+
+    __tablename__ = "question_grades"
+    __table_args__ = (UniqueConstraint("submission_id", "question_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    submission_id: Mapped[str] = mapped_column(String, index=True)
+    question_id: Mapped[str] = mapped_column(String)
+    answer_key_id: Mapped[int] = mapped_column(Integer)
+    breakdown: Mapped[list] = mapped_column(JSON, default=list)  # CriterionResult dicts
+    problems: Mapped[list] = mapped_column(JSON, default=list)  # rubric problems found
+    grading_mode: Mapped[str] = mapped_column(String, default="individual")
+    cluster_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cluster_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    representative_submission_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    verification: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    shadow: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    pages: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # which pages were shown, and why
+    model: Mapped[str | None] = mapped_column(String, nullable=True)
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ReferenceChunk(Base):
+    """A piece of an answer key's reference material (one page of a reference file, or a
+    question's text) with the questions it belongs to, for retrieving only what a
+    question needs."""
+
+    __tablename__ = "reference_chunks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    answer_key_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String)  # page | question
+    file_index: Mapped[int] = mapped_column(Integer, default=0)  # 1.. for pages
+    page: Mapped[int] = mapped_column(Integer, default=0)  # 1.. within the file
+    path: Mapped[str] = mapped_column(String, default="")  # stored page image (JPEG)
+    width: Mapped[int] = mapped_column(Integer, default=0)
+    height: Mapped[int] = mapped_column(Integer, default=0)
+    question_ids: Mapped[list] = mapped_column(JSON, default=list)  # [] = not tied to one question
+    tagged_by: Mapped[str] = mapped_column(String, default="")  # teacher | llm | embedding | only_question
+    confidence: Mapped[str] = mapped_column(String, default="high")
+    blank: Mapped[bool] = mapped_column(Boolean, default=False)
+    embedding_model: Mapped[str] = mapped_column(String, default="")
+    vector: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

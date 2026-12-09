@@ -134,7 +134,7 @@ def embed_submission(db: Session, sub: Submission, embedder: Embedder) -> Submis
         return None
     same_space = dict(embedding_model=embedder.model, dims=embedder.dims, preprocessing_version=PREPROCESSING_VERSION)
     existing = {(r.page_number, r.content_hash): r for r in
-                db.query(SubmissionEmbedding).filter_by(submission_id=sub.id, **same_space)}
+                db.query(SubmissionEmbedding).filter_by(submission_id=sub.id, source_type="student_answer", **same_space)}
 
     keep: list[SubmissionEmbedding] = []
     spent = Usage(model=embedder.model)
@@ -179,5 +179,48 @@ def submission_vectors(db: Session, coursework_id: str, model: str, dims: int) -
     """Submission-level vectors of one assignment, in one embedding space only."""
     rows = db.query(SubmissionEmbedding).filter_by(
         coursework_id=coursework_id, page_number=WHOLE, embedding_model=model, dims=dims,
-        preprocessing_version=PREPROCESSING_VERSION)
+        preprocessing_version=PREPROCESSING_VERSION, source_type="student_answer")
     return {r.submission_id: r.vector for r in rows if r.vector}
+
+
+def question_vectors_of(db: Session, coursework_id: str, key, question_id: str, model: str, dims: int) -> tuple[dict[str, list[float]], dict[str, str]]:
+    """Per-submission vectors for one question: the mean of the pages matched to it and
+    its part of the typed answer. Also {submission_id: why it has none}."""
+    from app.grading.segmentation import current, pages_for
+
+    space = dict(embedding_model=model, dims=dims, preprocessing_version=PREPROCESSING_VERSION)
+    rows = db.query(SubmissionEmbedding).filter(SubmissionEmbedding.coursework_id == coursework_id,
+                                                SubmissionEmbedding.page_number >= 0).filter_by(**space).all()
+    pages: dict[str, dict[int, list[float]]] = {}
+    texts: dict[str, list[float]] = {}
+    qtexts: dict[str, list[float]] = {}
+    for r in rows:
+        if r.source_type == "question_text":
+            if (r.info or {}).get("question_id") == question_id:
+                qtexts[r.submission_id] = r.vector
+        elif r.page_number == TEXT:
+            texts[r.submission_id] = r.vector
+        elif r.vector:
+            pages.setdefault(r.submission_id, {})[r.page_number] = r.vector
+    out, why = {}, {}
+    for sub in db.query(Submission).filter_by(coursework_id=coursework_id):
+        if sub.status == "no_response":
+            continue
+        seg = current(sub, key)
+        if seg is None:
+            why[sub.id] = "not split by question yet"
+            continue
+        chosen, _ = pages_for(seg, question_id)
+        if chosen is None:
+            why[sub.id] = "couldn't tell which pages answer this question"
+            continue
+        vecs = [pages.get(sub.id, {})[n] for n in chosen if n in pages.get(sub.id, {})]
+        if sub.id in qtexts:
+            vecs.append(qtexts[sub.id])
+        elif sub.id in texts and question_id in (seg.get("text_missing") or []):
+            vecs.append(texts[sub.id])  # labels not found: the whole typed answer
+        if not vecs:
+            why[sub.id] = "nothing written for this question"
+            continue
+        out[sub.id] = _normalise([sum(v[i] for v in vecs) / len(vecs) for i in range(dims)])
+    return out, why

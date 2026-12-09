@@ -12,6 +12,17 @@ class RubricItem(BaseModel):
     # optional finer split, e.g. {"structure": 2, "labels": 1}
     breakdown: dict[str, float] | None = None
     is_diagram: bool = False
+    # which question this criterion belongs to (assignments with several questions)
+    question_id: str | None = None
+
+
+class Question(BaseModel):
+    """One question of a multi-question assignment."""
+
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,20}$")
+    label: str = ""  # how students write it, e.g. "1", "Q1", "2(a)"; defaults to the id
+    text: str = ""
+    reference_answer: str = ""
 
 
 class StudentResponse(BaseModel):
@@ -57,3 +68,15 @@ class CriterionVerdict(BaseModel):
 
 class VerifyResult(BaseModel):
     criteria: list[CriterionVerdict]
+
+
+class PageQuestions(BaseModel):
+    """Which questions one page answers (splitting a submission by question)."""
+
+    page: int
+    question_ids: list[str]  # empty: blank, cover page or no answer on it
+    confidence: Literal["high", "low"]
+
+
+class SegmentResult(BaseModel):
+    pages: list[PageQuestions]

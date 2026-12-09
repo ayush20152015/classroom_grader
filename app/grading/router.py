@@ -12,9 +12,10 @@ from app.grading.clustering import latest_run
 from app.grading.grader import GradingError, grade
 from app.grading.normalize import normalized_score
 from app.grading.prompts import PROMPT_VERSION
+from app.grading.questions import is_multi, questions_of
 from app.grading.usage import record as record_usage
 from app.grading.usage import summary as usage_summary
-from app.models import AnswerKey, Grade, Job, Submission, User
+from app.models import AnswerKey, Grade, Job, QuestionGrade, Submission, User
 
 router = APIRouter(prefix="/grades", tags=["grading"], dependencies=[Depends(current_user)])
 
@@ -43,6 +44,7 @@ def _serialize(g: Grade, sub: Submission) -> dict:
         "verification": g.verification,
         "shadow": g.shadow,
         "teacher_changed": bool(g.teacher_changed),
+        "parts": g.parts,
     }
 
 
@@ -71,7 +73,12 @@ def save_outcome(db: Session, key, sub: Submission, o, **provenance) -> Grade:
     return g
 
 
-def grade_one(db: Session, key, sub: Submission) -> Grade:
+def grade_one(db: Session, key, sub: Submission, skip_clustered: bool = False) -> Grade | None:
+    """Grade a submission. Several questions: one question at a time, then combined (None
+    while questions are left to their groups' jobs)."""
+    if is_multi(key):
+        from app.grading.per_question import grade_submission as grade_by_question
+        return grade_by_question(db, key, sub, skip_clustered=skip_clustered)
     return save_outcome(db, key, sub, grade(key, sub))
 
 
@@ -111,7 +118,7 @@ class BatchRequest(BaseModel):
 def grade_all(req: BatchRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Queue grading jobs (one per submission); poll GET /jobs/{job_id}."""
     _claude_app_mode()
-    _key_or_404(db, req.coursework_id)
+    key = _key_or_404(db, req.coursework_id)
     if existing := workqueue.active_group(db, "group", f"grade:{req.coursework_id}"):
         return {"job_id": existing.id}
     subs = db.query(Submission).filter_by(coursework_id=req.coursework_id)
@@ -124,24 +131,30 @@ def grade_all(req: BatchRequest, db: Session = Depends(get_db), user: User = Dep
     db.add(parent)
     db.commit()
     todo = subs.order_by(Submission.student_name).all()
-    run = None
+    if req.submission_ids is not None:  # re-grade: start these over, question grades included
+        db.query(QuestionGrade).filter(QuestionGrade.submission_id.in_([s.id for s in todo])).delete()
+    runs = []
     if get_settings().representative_grading in ("shadow", "on") and req.submission_ids is None:
-        run = latest_run(db, req.coursework_id, latest_key(db, req.coursework_id))
+        runs = [r for qid in ([q["id"] for q in questions_of(key)] or [None])
+                if (r := latest_run(db, req.coursework_id, key, qid)) is not None]
     in_cluster: set[str] = set()
-    if run is not None:
-        ids = {s.id for s in todo}
+    ids = {s.id for s in todo}
+    for run in runs:
         for c in run.clusters:
             members = {m["submission_id"] for m in c["members"]}
             if members & ids:
                 in_cluster |= members
-                db.add(Job(kind="grade_cluster", ref=req.coursework_id, label=f"group {c['cluster_id']} ({len(members)})",
+                where = f"Q{run.question_id} " if run.question_id else ""
+                db.add(Job(kind="grade_cluster", ref=req.coursework_id, label=f"{where}group {c['cluster_id']} ({len(members)})",
                            user_id=user.id, group_id=parent.id,
                            payload={"coursework_id": req.coursework_id, "run_id": run.id, "cluster_id": c["cluster_id"]}))
+    multi = is_multi(key)
     for sub in todo:
-        if sub.id in in_cluster:
+        if sub.id in in_cluster and not multi:
             continue  # graded with its cluster
+        # several questions: this job grades the questions not left to a group, then combines
         db.add(Job(kind="grade", ref=req.coursework_id, label=sub.student_name, user_id=user.id, group_id=parent.id,
-                   payload={"coursework_id": req.coursework_id, "submission_id": sub.id}))
+                   payload={"coursework_id": req.coursework_id, "submission_id": sub.id, "skip_clustered": bool(runs)}))
     parent.status = "done"  # the batch is finished once its children are
     db.commit()
     workqueue.notify()

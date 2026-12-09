@@ -4,6 +4,8 @@ Only active when REPRESENTATIVE_GRADING is shadow or on. Grouping never decides 
 by itself: grades come from the representative's full grading plus per-member verification.
 """
 
+from types import SimpleNamespace
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -15,7 +17,8 @@ from app.config import get_settings
 from app.db import get_db
 from app.grading.clustering import calibrate, cluster_assignment, evaluate, latest_run
 from app.grading.usage import summary as usage_summary
-from app.models import ClusterRun, Grade, Job, Submission, SubmissionEmbedding, User
+from app.grading.questions import label, questions_of
+from app.models import ClusterRun, Grade, Job, QuestionGrade, Submission, SubmissionEmbedding, User
 
 router = APIRouter(prefix="/grouping", tags=["grouping"], dependencies=[Depends(current_user)])
 
@@ -72,14 +75,29 @@ def cluster(coursework_id: str, req: ClusterRequest | None = None, db: Session =
     if req.threshold is not None and not 0 < req.threshold <= 1:
         raise HTTPException(422, "threshold must be between 0 and 1")
     model, dims = _space()
-    run = cluster_assignment(db, coursework_id, key, model, dims, req.method, req.threshold)
-    return _run_view(db, run)
+    qs = questions_of(key)
+    if not qs:
+        return _run_view(db, cluster_assignment(db, coursework_id, key, model, dims, req.method, req.threshold))
+    from app.grading.segmentation import current, segment_submission
+    for sub in db.query(Submission).filter(Submission.coursework_id == coursework_id, Submission.status != "no_response"):
+        if current(sub, key) is None:  # e.g. embedded before the answer key listed its questions
+            segment_submission(db, key, sub)
+    runs = [cluster_assignment(db, coursework_id, key, model, dims, req.method, req.threshold, q["id"]) for q in qs]
+    return {"questions": [_run_view(db, r) | {"question": label(q)} for r, q in zip(runs, qs)]}
 
 
-def _run_view(db: Session, run: ClusterRun) -> dict:
+def _run_view(db: Session, run: ClusterRun, question_id: str | None = None) -> dict:
+    question_id = question_id or run.question_id
     ids = [m["submission_id"] for c in run.clusters for m in c["members"]] + [o["submission_id"] for o in run.outliers]
     subs = {s.id: s for s in db.query(Submission).filter(Submission.id.in_(ids))}
-    grades = {g.submission_id: g for g in db.query(Grade).filter(Grade.submission_id.in_(ids))}
+    if question_id:  # one question's marks
+        grades = {g.submission_id: SimpleNamespace(score=sum(float(c["awarded"]) for c in g.breakdown),
+                                                   grading_mode=g.grading_mode, approved=False)
+                  for g in db.query(QuestionGrade).filter(QuestionGrade.submission_id.in_(ids),
+                                                          QuestionGrade.question_id == question_id,
+                                                          QuestionGrade.answer_key_id == run.answer_key_id)}
+    else:
+        grades = {g.submission_id: g for g in db.query(Grade).filter(Grade.submission_id.in_(ids))}
 
     def who(sid):
         s, g = subs.get(sid), grades.get(sid)
@@ -94,7 +112,7 @@ def _run_view(db: Session, run: ClusterRun) -> dict:
                       "members": [who(m["submission_id"]) | {"similarity": m["similarity"]} for m in c["members"]]}
                      for c in run.clusters],
         "outliers": [who(o["submission_id"]) | {"reason": o["reason"]} for o in run.outliers],
-        "evaluation": evaluate(db, run),
+        "evaluation": evaluate(db, run) if not question_id else None,
     }
 
 
@@ -106,9 +124,17 @@ def view(coursework_id: str, db: Session = Depends(get_db)):
         return out | {"run": None}
     total = db.query(Submission).filter(Submission.coursework_id == coursework_id,
                                         Submission.status != "no_response").count()
-    run = latest_run(db, coursework_id, latest_key(db, coursework_id))
-    return out | {"embedded": len(_embedded_ids(db, coursework_id)), "submissions": total,
-                  "run": _run_view(db, run) if run else None}
+    key = latest_key(db, coursework_id)
+    out |= {"embedded": len(_embedded_ids(db, coursework_id)), "submissions": total}
+    qs = questions_of(key) if key else []
+    if qs:
+        views = []
+        for q in qs:
+            run = latest_run(db, coursework_id, key, q["id"])
+            views.append(_run_view(db, run, q["id"]) | {"question": label(q)} if run else {"question": label(q), "clusters": None})
+        return out | {"run": None, "questions": views}
+    run = latest_run(db, coursework_id, key)
+    return out | {"run": _run_view(db, run) if run else None}
 
 
 @router.get("/{coursework_id}/calibration")

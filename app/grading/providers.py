@@ -13,13 +13,13 @@ from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from app.config import get_settings
-from app.grading.prompts import GRADING_PROMPT, VERIFY_PROMPT
+from app.grading.prompts import GRADING_PROMPT, SEGMENT_PROMPT, VERIFY_PROMPT
 from app.grading.usage import Usage, from_claude, from_gemini
-from app.schemas import ScoreResult, VerifyResult
-from app.submissions.files import content_block, read_file
+from app.schemas import ScoreResult, SegmentResult, VerifyResult
+from app.submissions.files import bytes_block, content_block, read_file
 
 # A "part" is {"text": str} or {"file": path}.
-Part = dict
+Part = dict  # {"text": str} | {"file": storage key} | {"bytes": image bytes, "mime": "image/jpeg"}
 
 
 class GradingError(Exception):
@@ -36,6 +36,10 @@ class Provider(Protocol):
         """A lighter call: is this answer the same as the representative's, per criterion?"""
         ...
 
+    def segment(self, shared: list[Part], student: list[Part]) -> SegmentResult:
+        """A lighter call: which question(s) each page answers."""
+        ...
+
 
 class ClaudeProvider:
     name = "claude"
@@ -50,7 +54,9 @@ class ClaudeProvider:
 
     def blocks(self, shared: list[Part], student: list[Part]) -> list[dict]:
         def conv(p):
-            return {"type": "text", "text": p["text"]} if "text" in p else content_block(p["file"])
+            if "text" in p:
+                return {"type": "text", "text": p["text"]}
+            return bytes_block(p["bytes"], p.get("mime", "image/jpeg")) if "bytes" in p else content_block(p["file"])
 
         out = [conv(p) for p in shared]
         out[-1]["cache_control"] = {"type": "ephemeral"}  # rubric + reference: same for every student
@@ -85,6 +91,9 @@ class ClaudeProvider:
 
     def verify(self, shared, student) -> VerifyResult:
         return self._parse(VERIFY_PROMPT, VerifyResult, shared, student, get_settings().verify_claude_model, "low")
+
+    def segment(self, shared, student) -> SegmentResult:
+        return self._parse(SEGMENT_PROMPT, SegmentResult, shared, student, get_settings().verify_claude_model, "low")
 
 
 class RateLimited(GradingError):
@@ -160,6 +169,8 @@ class GeminiProvider:
         for p in shared + student:
             if "text" in p:
                 out.append(self._types.Part.from_text(text=p["text"]))
+            elif "bytes" in p:
+                out.append(self._types.Part.from_bytes(data=p["bytes"], mime_type=p.get("mime", "image/jpeg")))
             else:
                 data, media = read_file(p["file"])
                 out.append(self._types.Part.from_bytes(data=data, mime_type=media))
@@ -234,6 +245,10 @@ class GeminiProvider:
     def verify(self, shared, student, sleep=time.sleep) -> VerifyResult:
         model = get_settings().verify_gemini_model.strip()
         return self._run(shared, student, sleep, VERIFY_PROMPT, VerifyResult, [model] if model else self.models())
+
+    def segment(self, shared, student, sleep=time.sleep) -> SegmentResult:
+        model = get_settings().verify_gemini_model.strip()
+        return self._run(shared, student, sleep, SEGMENT_PROMPT, SegmentResult, [model] if model else self.models())
 
     def _run(self, shared, student, sleep, system, schema, candidates):
         parts = self.parts(shared, student)

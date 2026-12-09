@@ -93,7 +93,9 @@ Each step ships behind the flag, keeps today's behaviour by default, and comes w
 
 **Status (2026-12-09):** steps 1–5 are implemented behind `REPRESENTATIVE_GRADING`
 (default `off`) and covered by tests with a fake embedder and a fake LLM. Step 6 (RAG over
-reference files) is not built: wait for real usage numbers. Not yet done against real
+reference files) is built too, together with assignments of several questions: reference
+pages are tagged by question and only a question's pages are sent when grading it (per
+question, not per student, so prompt caching keeps working). Not yet done against real
 services: Gemini embeddings on real student pages, and threshold calibration on real
 classes. Roll out as `shadow` first.
 
@@ -117,7 +119,8 @@ classes. Roll out as `shadow` first.
    Gemini embedding API. On Google's **free tier, Google may use the content to improve its
    products**. That means student work, so check the school's rules; the paid tier doesn't
    have that term.
-3. **Is one question per assignment always true** for your classes? If students answer
+3. **Is one question per assignment always true** for your classes? (Answered: no. Several
+   questions are now supported, with answers split by question.) If students answer
    several questions on one sheet, clustering needs question segmentation first, which is a
    bigger step.
 

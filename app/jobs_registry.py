@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.answer_key.router import latest_key
 from app.config import get_settings
+from app.grading import references
+from app.grading.questions import questions_of
 from app.auth.google import decrypt_credentials, fresh
 from app.grading.grader import GradingError
 from app.grading.providers import RateLimited
@@ -98,7 +100,13 @@ def embed(db: Session, job: Job):
     if sub is None:
         return
     try:
-        embed_submission(db, sub, get_embedder())
+        embedder = get_embedder()
+        embed_submission(db, sub, embedder)
+        key = latest_key(db, sub.coursework_id)
+        if key is not None and questions_of(key):
+            from app.grading.segmentation import segment_submission
+            segment_submission(db, key, sub, embedder=embedder)
+            embed_question_texts(db, key, sub, embedder)
     except EmbeddingRateLimited as e:
         raise Defer(e.retry_after, "Waiting for the embedding API's rate limit") from e
     except EmbeddingError as e:
@@ -116,7 +124,9 @@ def grade(db: Session, job: Job):
         raise RuntimeError("No answer key for this assignment")
     sub = db.get(Submission, job.payload["submission_id"])
     try:
-        grade_one(db, key, sub)
+        if references.wanted(key) and not references.pages(db, key.id) and references.indexing(db, key):
+            raise Defer(15, "Waiting for the answer key's reference pages to be indexed")
+        grade_one(db, key, sub, skip_clustered=job.payload.get("skip_clustered", False))
     except RateLimited as e:
         # The quota is shared by every grading job: hold them all, then carry on.
         until = datetime.now(timezone.utc) + timedelta(seconds=e.retry_after)
@@ -130,7 +140,6 @@ def grade(db: Session, job: Job):
 @handler("grade_cluster")
 def grade_cluster(db: Session, job: Job):
     """Grade one cluster: its representative in full, then verify each member."""
-    from app.grading.clustering import cluster_of
     from app.grading.representative import grade_cluster as run_cluster
     from app.models import ClusterRun
 
@@ -150,6 +159,45 @@ def grade_cluster(db: Session, job: Job):
         raise Defer(e.retry_after, reason) from e
     except GradingError as e:
         raise RuntimeError(str(e)) from e
+
+
+@handler("index_key")
+def index_key(db: Session, job: Job):
+    """Split an answer key's reference files into pages tagged by question."""
+    from app.models import AnswerKey
+
+    key = db.get(AnswerKey, int(job.ref))
+    if key is None or latest_key(db, key.coursework_id).id != key.id:
+        return  # replaced since
+    try:
+        references.index_key(db, key)
+    except RateLimited as e:
+        raise Defer(e.retry_after, "Waiting for the AI's limit to index the answer key") from e
+
+
+def embed_question_texts(db: Session, key, sub: Submission, embedder) -> None:
+    """Typed answers split by question: one vector per question's part, for grouping by question."""
+    from app.grading.embeddings import PREPROCESSING_VERSION, Item, _hash, _normalise
+    from app.models import SubmissionEmbedding
+
+    seg = sub.segments or {}
+    space = dict(embedding_model=embedder.model, dims=embedder.dims, preprocessing_version=PREPROCESSING_VERSION)
+    old = {(r.info or {}).get("question_id"): r for r in db.query(SubmissionEmbedding).filter_by(
+        submission_id=sub.id, source_type="question_text", **space)}
+    for qid, text in (seg.get("text") or {}).items():
+        if qid in (seg.get("text_missing") or []) or not text.strip():
+            if qid in old:
+                db.delete(old.pop(qid))
+            continue
+        h = _hash(text)
+        if qid in old and old[qid].content_hash == h:
+            continue
+        if qid in old:
+            db.delete(old.pop(qid))
+        db.add(SubmissionEmbedding(submission_id=sub.id, coursework_id=sub.coursework_id, page_number=0,
+                                   modality="text", content_hash=h, source_type="question_text",
+                                   info={"question_id": qid}, vector=_normalise(embedder.embed(Item(text=text))), **space))
+    db.commit()
 
 
 # ---------- publishing ----------

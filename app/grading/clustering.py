@@ -107,14 +107,20 @@ def build(ids: list[str], vectors: list[list[float]], method: str, threshold: fl
 
 
 def cluster_assignment(db: Session, coursework_id: str, key: AnswerKey, model: str, dims: int,
-                       method: str | None = None, threshold: float | None = None) -> ClusterRun:
-    """Cluster an assignment's embedded submissions and store the run."""
-    from app.grading.embeddings import PREPROCESSING_VERSION, submission_vectors
+                       method: str | None = None, threshold: float | None = None,
+                       question_id: str | None = None) -> ClusterRun:
+    """Cluster an assignment's embedded submissions (or their answers to one question) and
+    store the run."""
+    from app.grading.embeddings import PREPROCESSING_VERSION, question_vectors_of, submission_vectors
 
     st = get_settings()
     method = method or st.cluster_method
     threshold = st.cluster_similarity if threshold is None else threshold
-    vectors = submission_vectors(db, coursework_id, model, dims)
+    why: dict[str, str] = {}
+    if question_id:
+        vectors, why = question_vectors_of(db, coursework_id, key, question_id, model, dims)
+    else:
+        vectors = submission_vectors(db, coursework_id, model, dims)
     subs = db.query(Submission).filter_by(coursework_id=coursework_id).order_by(Submission.id).all()
 
     ids, vecs, outliers = [], [], []
@@ -124,22 +130,26 @@ def cluster_assignment(db: Session, coursework_id: str, key: AnswerKey, model: s
         if sub.skipped_files:
             outliers.append({"submission_id": sub.id, "reason": "an attachment couldn't be read"})
         elif sub.id not in vectors:
-            outliers.append({"submission_id": sub.id, "reason": "not embedded (empty, blank or not processed yet)"})
+            outliers.append({"submission_id": sub.id,
+                             "reason": why.get(sub.id, "not embedded (empty, blank or not processed yet)")})
         else:
             ids.append(sub.id)
             vecs.append(vectors[sub.id])
     found = build(ids, vecs, method, threshold, st.cluster_min_size)
     run = ClusterRun(coursework_id=coursework_id, answer_key_id=key.id, embedding_model=model,
                      preprocessing_version=PREPROCESSING_VERSION, method=method, threshold=threshold,
+                     question_id=question_id,
                      clusters=found.clusters, outliers=outliers + found.outliers)
     db.add(run)
     db.commit()
     return run
 
 
-def latest_run(db: Session, coursework_id: str, key: AnswerKey | None) -> ClusterRun | None:
-    """The newest run for this assignment, only if it was made for the current answer key."""
-    run = db.query(ClusterRun).filter_by(coursework_id=coursework_id).order_by(ClusterRun.id.desc()).first()
+def latest_run(db: Session, coursework_id: str, key: AnswerKey | None, question_id: str | None = None) -> ClusterRun | None:
+    """The newest run for this assignment (or one of its questions), only if it was made
+    for the current answer key."""
+    run = (db.query(ClusterRun).filter_by(coursework_id=coursework_id, question_id=question_id)
+           .order_by(ClusterRun.id.desc()).first())
     if run is None or key is None or run.answer_key_id != key.id:
         return None
     return run
