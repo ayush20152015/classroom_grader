@@ -598,23 +598,23 @@ async function predictPanel(workId, key) {
   if (!box || !key) return;
   const st = await api(`/prediction/${workId}`);
   if (!st.graded && st.graded !== null) { box.innerHTML = ""; return; }
-  const ready = st.transcribed + st.files_removed >= st.submissions;
+  const read = st.transcribed + st.files_removed >= st.submissions;
   box.innerHTML = `<div class="card">
     <h2>Test predicted grades</h2>
     <p class="muted">Checks, on this already-graded assignment, how well grades could be predicted if Claude graded only some students:
       the rest get the average grade of the graded students whose answers say the most similar things (and have the same final answer).
       Nothing is changed.</p>
     <div class="btn-row" style="margin-bottom:.6rem">
-      ${ready ? `<label class="small" style="display:flex;align-items:center;gap:.4rem;white-space:nowrap">Claude grades <select id="pbudget" style="width:auto;margin:0">${[10, 15, 25, 35].map((b) => `<option ${b === 25 ? "selected" : ""}>${b}</option>`).join("")}</select>% of the class</label>
-        <button class="btn" id="prun">Run the test</button>`
-        : `<button class="btn" id="pprep">Read the answer sheets</button>`}
-      <span class="small muted" id="pstat">${st.transcribed} of ${st.submissions} answer sheets read as text</span>
+      <label class="small" style="display:flex;align-items:center;gap:.4rem;white-space:nowrap">Claude grades <select id="pbudget" style="width:auto;margin:0">${[10, 15, 25, 35].map((b) => `<option ${b === 25 ? "selected" : ""}>${b}</option>`).join("")}</select>% of the class</label>
+      <button class="btn" id="prun">Run the test</button>
+      ${read ? "" : `<button class="btn ghost small" id="pprep" title="Reads each sheet once with a cheap AI model, so answers can also be compared by what they say">Also compare by text</button>`}
+      <span class="small muted" id="pstat">${st.transcribed ? `${st.transcribed} of ${st.submissions} sheets read as text` : ""}</span>
     </div><div id="presult"></div></div>`;
   if ($("#pprep")) $("#pprep").onclick = (ev) => busy(ev.target, "Reading…", async () => {
     await api(`/prediction/${workId}/prepare`, { method: "POST" });
     for (let i = 0; i < 400; i++) {
       const now = await api(`/prediction/${workId}`);
-      $("#pstat").textContent = `${now.transcribed} of ${now.submissions} answer sheets read as text`;
+      $("#pstat").textContent = `${now.transcribed} of ${now.submissions} sheets read as text`;
       if (now.transcribed + now.files_removed >= now.submissions || !now.job_id) break;
       await new Promise((res) => setTimeout(res, 4000));
     }
@@ -636,12 +636,16 @@ function replayHtml(r, b) {
       ${line(`By page images, ${b}%`, q.methods.pages?.[b])}
       ${line(`<b>By what the answers say, ${b}%</b>`, q.methods.text?.[b])}
     </tbody></table></div>
+    ${(() => { const m = (q.methods.text || q.methods.pages || {})[b]; const u = m?.rounded_up; return u ? `<div class="notice ${u.below_real_grade_on_unseen ? "warn" : "ok"}">
+      Rounded up (${q.methods.text ? "by text" : "by pages"}): every predicted grade gets +${fmt(u.margin)} marks, never above ${fmt(q.max_marks)}.
+      Students then get on average ${fmt(u.avg_extra_marks)} marks more than their real grade (at most ${fmt(u.most_extra_marks)}).
+      ${u.below_real_grade_on_unseen ? `Measured on other students, ${u.below_real_grade_on_unseen} of ${u.of} would still get less than their real grade, by at most ${fmt(u.most_below_on_unseen)} marks.` : "Checked on students the margin wasn't measured on: none got less than their real grade."}</div>` : ""; })()}
     ${q.methods.text ? `<p class="small muted">By what the answers say, other budgets: ${Object.entries(q.methods.text).map(([k, m]) => `${k}% → average error ${fmt(m.mean_error)}, worst ${fmt(m.worst_error)}`).join(" · ")}. Out of ${fmt(q.max_marks)} marks.</p>` : ""}`).join("")
     + (r.students ? `<details><summary>Every student (${r.students.length}), biggest errors first</summary><div class="table-wrap"><table>
-      <thead><tr><th>Student</th><th>Real grade</th><th>Predicted</th><th>Error</th><th class="hide-sm">Most like</th></tr></thead><tbody>
+      <thead><tr><th>Student</th><th>Real grade</th><th>Predicted</th><th>Rounded up</th><th class="hide-sm">Most like</th></tr></thead><tbody>
       ${r.students.map((s) => `<tr><td>${esc(s.student)}${s.reasons.length ? `<div class="small muted">would go to you: ${esc(s.reasons.join("; "))}</div>` : ""}</td>
         <td>${fmt(s.actual)}</td><td>${s.graded_by_claude ? '<span class="pill info">graded by Claude</span>' : fmt(s.predicted)}</td>
-        <td>${s.graded_by_claude ? "" : fmt(s.error)}</td><td class="hide-sm small">${esc((s.like || []).join(", "))}</td></tr>`).join("")}
+        <td>${s.graded_by_claude ? "" : `${fmt(s.given)} <span class="small muted">(${s.given_minus_real >= 0 ? "+" : ""}${fmt(s.given_minus_real)})</span>`}</td><td class="hide-sm small">${esc((s.like || []).join(", "))}</td></tr>`).join("")}
       </tbody></table></div></details>` : "");
 }
 

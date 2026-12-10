@@ -311,11 +311,12 @@ On the Answer key tab, tick "This assignment has several questions", list them (
 
 The idea: Claude grades only some students, and the rest get a grade from the students most like them. Before anything uses it, it is tested on an assignment Claude already graded one by one (Grade tab, **Test predicted grades**, or ask Claude to `test_predicted_grading`). Nothing is changed.
 
-1. Each answer sheet is turned into text by a cheap model call (Gemini in Claude-app mode), and each question's final answer is picked out. Answers are compared by what they say, not how the page looks.
+1. Students are compared with the vectors the "similar answers" grouping already made, so the test runs straight away. Optionally (**Also compare by text**), each sheet is read once as text by a cheap model call (Gemini in Claude-app mode) and each question's final answer is picked out, so answers are also compared by what they say, not how the page looks.
 2. Similarities are rescaled within the class (raw ones bunch up between 0.93 and 0.98).
 3. Claude "grades" a budget of students: first ones covering different kinds of answer, then whichever prediction is most doubtful.
 4. Everyone else gets, per criterion, the similarity-weighted average of the `PREDICTION_K` (3) most similar graded students with the same final answer, so a grade can go up as well as down.
 5. Doubtful predictions (graded neighbours disagree, none close, different final answer) are counted as going to the teacher.
+6. Benefit of the doubt: every prediction is rounded up by the largest under-prediction measured, never above full marks. The test also checks that margin on students it wasn't measured on and reports how many would still be under their real grade, and by how much.
 
 The test reports, for 10/15/25/35% budgets, the average and worst error in marks against the real grades, for three methods: representative × similarity, the new method on page images, and the new method on the text.
 

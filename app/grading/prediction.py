@@ -1,11 +1,11 @@
 """Predicted grades: Claude grades a few students; the rest get a grade from the students
 most like them.
 
-1. Every answer sheet is turned into text (one cheap model call per student), so answers
-   are compared by what they say, not how the page looks, and the final answer of each
-   question is picked out.
-2. The text of each question's answer is embedded. Similarities are rescaled within the
-   class (raw ones bunch up between 0.93 and 0.98).
+1. Students are compared with the vectors the "similar answers" grouping already made
+   (Gemini embeddings of the pages). Optionally, each sheet is also read as text (one
+   cheap model call per student), so answers can be compared by what they say rather
+   than how the page looks, with each question's final answer picked out.
+2. Similarities are rescaled within the class (raw ones bunch up between 0.93 and 0.98).
 3. Claude grades a budget of students: first ones covering different kinds of answer,
    then whichever prediction is most doubtful, one at a time.
 4. Everyone else gets, per rubric criterion, the similarity-weighted average of the
@@ -14,6 +14,8 @@ most like them.
 5. A prediction is doubtful when the closest graded students disagree, none is close, or
    none has the same final answer. Doubtful ones left when the budget is spent go to the
    teacher.
+6. Benefit of the doubt: every prediction is rounded up by the largest under-prediction
+   measured, never above full marks.
 
 replay() runs all of this on an assignment Claude already graded student by student,
 pretending only the budget was graded, and compares the predictions with the real grades.
@@ -292,6 +294,37 @@ def _metrics(errors: list[float], flagged: list[bool], max_marks: float) -> dict
     }
 
 
+def benefit_of_doubt(pairs: list[tuple[float, float, bool]], max_marks: float) -> dict:
+    """Round every prediction up by the largest under-prediction seen, capped at full marks,
+    so no predicted student gets less than their real grade. pairs: (predicted, real,
+    flagged); flagged ones go to the teacher, so they don't count.
+
+    The margin is measured on the same students it is applied to, so it is checked on
+    students it didn't see too: each half's margin applied to the other half."""
+    ok = [(p, t) for p, t, f in pairs if not f]
+    r = lambda x: round(float(x), 2)  # noqa: E731
+
+    def margin(xs):
+        return max([0.0] + [t - p for p, t in xs])
+
+    def under(xs, m):
+        return sum(1 for p, t in xs if min(max_marks, p + m) < t - 1e-9)
+
+    def short(xs, m):
+        return max([0.0] + [t - min(max_marks, p + m) for p, t in xs])
+
+    m = margin(ok)
+    a, b = ok[::2], ok[1::2]
+    return {
+        "margin": r(m),
+        "avg_extra_marks": r(np.mean([min(max_marks, p + m) - t for p, t in ok])) if ok else None,
+        "most_extra_marks": r(max(min(max_marks, p + m) - t for p, t in ok)) if ok else None,
+        "below_real_grade_on_unseen": under(b, margin(a)) + under(a, margin(b)),
+        "most_below_on_unseen": r(max(short(b, margin(a)), short(a, margin(b)))),
+        "of": len(ok),
+    }
+
+
 def _simulate(ids, vectors, finals, truth, rubric, budget):
     p = Predictor(ids, vectors, finals, rubric)
     order, preds = p.run(budget, lambda i: truth[ids[i]])
@@ -352,7 +385,11 @@ def replay(db: Session, cw: str, budget_pct: float = 25, rows: bool = True) -> d
              "max_marks": max_marks, "students_with_grades": len(truth), "methods": {}}
         q["methods"]["formula"] = formula_baseline(db, key, cw, qid, truth)
         finals = {sid: (s.transcript or {}).get("final", {}).get(qid) for sid, s in subs.items()}
-        for name, vecs in (("pages", image_vectors(db, cw, key, qid)), ("text", transcript_vectors(db, cw, qid))):
+        spaces = {"pages": image_vectors(db, cw, key, qid), "text": transcript_vectors(db, cw, qid)}
+        # the per-student table: by the text when the sheets were read, else by the grouping's vectors
+        shown = "text" if sum(1 for s in truth if s in spaces["text"]) >= 5 else "pages"
+        q["students_by"] = shown
+        for name, vecs in spaces.items():
             ids = [sid for sid in truth if sid in vecs]
             if len(ids) < 5:
                 q["methods"][name] = None
@@ -362,14 +399,17 @@ def replay(db: Session, cw: str, budget_pct: float = 25, rows: bool = True) -> d
                 budget = max(1, round(len(ids) * pct / 100))
                 p, order, preds, errors = _simulate(ids, [vecs[i] for i in ids],
                                                     finals if name == "text" else {}, truth, rubric, budget)
+                pairs = [(preds[i]["total"], sum(truth[ids[i]].values()), bool(preds[i]["reasons"])) for i in preds]
+                bod = benefit_of_doubt(pairs, max_marks)
                 res[f"{pct:g}"] = {"claude_graded": len(order)} | _metrics(
-                    list(errors.values()), [bool(preds[i]["reasons"]) for i in preds], max_marks)
-                if name == "text" and pct == budget_pct:
+                    list(errors.values()), [bool(preds[i]["reasons"]) for i in preds], max_marks) | {"rounded_up": bod}
+                if name == shown and pct == budget_pct:
                     for i, pr in preds.items():
                         sid = ids[i]
                         r = per_student.setdefault(sid, {"student": subs[sid].student_name, "predicted": 0.0,
                                                          "actual": 0.0, "reasons": [], "graded_by_claude": False})
                         r["predicted"] += pr["total"]
+                        r["given"] = r.get("given", 0.0) + min(max_marks, pr["total"] + bod["margin"])
                         r["actual"] += sum(truth[sid].values())
                         r["reasons"] += [f"{q['question']}: {x}" if qid != WHOLE else x for x in pr["reasons"]]
                         r.setdefault("like", []).extend(subs[ids[j]].student_name for j, _ in pr["neighbours"][:2])
@@ -378,12 +418,14 @@ def replay(db: Session, cw: str, budget_pct: float = 25, rows: bool = True) -> d
                         r = per_student.setdefault(sid, {"student": subs[sid].student_name, "predicted": 0.0,
                                                          "actual": 0.0, "reasons": [], "graded_by_claude": False})
                         r["predicted"] += sum(truth[sid].values())
+                        r["given"] = r.get("given", 0.0) + sum(truth[sid].values())
                         r["actual"] += sum(truth[sid].values())
                         r["graded_by_claude"] = True
             q["methods"][name] = res
         out["questions"].append(q)
     if rows:
         table = [r | {"predicted": round(r["predicted"], 1), "actual": round(r["actual"], 1),
+                      "given": round(r.get("given", r["predicted"]), 1), "given_minus_real": round(r.get("given", r["predicted"]) - r["actual"], 1),
                       "error": round(r["predicted"] - r["actual"], 1), "like": list(dict.fromkeys(r.get("like", [])))[:3]}
                  for r in per_student.values()]
         out["students"] = sorted(table, key=lambda r: (r["graded_by_claude"], -abs(r["error"])))

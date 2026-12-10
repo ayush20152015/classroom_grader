@@ -118,7 +118,11 @@ def test_replay_beats_the_similarity_formula(cls):
     # by content: close to the real grade, and better than comparing how the pages look
     assert text["mean_error"] < 1.0 and text["worst_error"] <= 2.5, text
     assert text["mean_error"] < pages["mean_error"]
+    up = text["rounded_up"]
+    assert up["margin"] > 0 and up["most_below_on_unseen"] <= 1 and up["most_extra_marks"] <= 2 * up["margin"] + 1e-9
     rows = {x["student"]: x for x in r["students"]}
+    assert all(x["given"] <= 20 and x["given"] >= x["predicted"] for x in rows.values())
+    assert sum(x["given_minus_real"] < 0 for x in rows.values()) == 0  # nobody gets less than their real grade
     assert sum(x["graded_by_claude"] for x in rows.values()) == 15
     # predictions go up as well as down from the typical answer (18)
     predicted = [x["predicted"] for x in rows.values() if not x["graded_by_claude"]]
@@ -204,3 +208,19 @@ def test_endpoints(cls):
         s = SessionLocal()
         s.query(Job).filter(Job.ref.in_([CW, f"predict:{CW}"])).delete(synchronize_session=False)
         s.commit()
+
+
+def test_benefit_of_doubt_is_capped_at_full_marks():
+    b = prediction.benefit_of_doubt([(18, 20, False), (19.5, 19, False), (5, 15, True)], 20)
+    assert b["margin"] == 2 and b["of"] == 2  # the flagged one goes to the teacher
+    assert b["most_extra_marks"] == 1  # 19.5 + 2 is capped at 20
+
+
+def test_runs_without_reading_sheets(cls):
+    db, key = cls
+    db.query(SubmissionEmbedding).filter_by(coursework_id=CW, source_type="transcript").delete()
+    db.commit()
+    r = prediction.replay(db, CW, 25)
+    q = r["questions"][0]
+    assert q["methods"]["text"] is None and q["methods"]["pages"]["25"]["claude_graded"] == 15
+    assert q["students_by"] == "pages" and len(r["students"]) == N

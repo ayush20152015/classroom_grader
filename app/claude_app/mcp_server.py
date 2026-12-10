@@ -331,35 +331,40 @@ def fetch_submissions(course_id: str, coursework_id: str) -> dict:
 
 
 @mcp.tool(annotations=WRITE)
-def test_predicted_grading(coursework_id: str, budget_percent: Annotated[float, Field(ge=5, le=80)] = 25) -> dict:
+def test_predicted_grading(coursework_id: str, budget_percent: Annotated[float, Field(ge=5, le=80)] = 25,
+                           also_by_text: bool = False) -> dict:
     """Test predicted grades on an assignment already graded student by student: pretend
-    only budget_percent of the class was graded and predict the rest from the most similar
-    graded students (by what their answers say), then compare with the real grades. Also
-    shows the "representative grade x similarity" formula for comparison. Changes no grade.
-    The first call starts turning every answer sheet into text (a cheap model call per
-    student, on the server): call again until it says it's ready."""
+    only budget_percent of the class was graded by Claude and predict the rest from the
+    most similar graded students, then compare with the real grades. Uses the vectors the
+    "similar answers" grouping already made; changes no grade. Also shows the
+    "representative grade x similarity" formula, and each prediction rounded up by the
+    largest error seen (capped at full marks) so no student is under-marked.
+    also_by_text=True also compares the answers by their text: each sheet is read once by
+    a cheap model on the server first (call again until it says it's ready)."""
     from app.grading import prediction
     from app.grading.prediction_router import prepare
 
     with _Ctx() as c:
         st = prediction.status(c.db, coursework_id)
-        if st["transcribed"] + st["files_removed"] < st["submissions"]:
+        if also_by_text and st["transcribed"] + st["files_removed"] < st["submissions"]:
             job = prepare(c.db, coursework_id, c.user.id)
             p = workqueue.progress(c.db, c.db.get(Job, job["job_id"])) if job.get("job_id") else {}
             return {"ready": False, "transcribed": st["transcribed"], "of": st["submissions"], "progress": p,
-                    "next": "The answer sheets are being turned into text on the server. Tell the teacher, then "
-                            "call test_predicted_grading again in a few minutes (check_progress(job_id) shows it)."
-                            + (f" {st['files_removed']} students' files were removed and are left out." if st["files_removed"] else "")}
+                    "next": "The answer sheets are being read as text on the server. Tell the teacher, then call "
+                            "test_predicted_grading again in a few minutes (or run it now with also_by_text=false)."}
         r = prediction.replay(c.db, coursework_id, budget_percent)
         students = r.pop("students", [])
-        predicted = [x for x in students if not x["graded_by_claude"]]
-        r["worst_predictions"] = predicted[:10]
-        r["how_to_read"] = ("methods.formula = representative grade x similarity (the old proposal); "
-                            "methods.pages = the new method comparing page images; methods.text = the new method "
-                            "comparing what the answers say. Per budget %: claude_graded students, mean_error and "
-                            "worst_error in marks over the predicted students, within_1/within_2 marks, flagged = "
-                            "doubtful predictions that would go to the teacher, and the errors of the rest. "
-                            "Report these numbers to the teacher plainly; don't round away large errors.")
+        r["worst_predictions"] = [x for x in students if not x["graded_by_claude"]][:10]
+        r["how_to_read"] = (
+            "methods.formula = representative grade x similarity; methods.pages = the new method on the grouping's "
+            "vectors; methods.text = the new method on the answers' text (null until the sheets are read). Per budget "
+            "%: claude_graded, mean_error and worst_error in marks over the predicted students, within_1/within_2, "
+            "flagged = doubtful ones that would go to the teacher. rounded_up: margin added to every prediction "
+            "(capped at full marks), avg/most extra marks students would get above their real grade, and "
+            "below_real_grade_on_unseen / most_below_on_unseen = students still under their real grade, and by how "
+            "much, when the margin is measured on other students. Report these plainly to the teacher; don't round away large errors.")
+        if not any(q["methods"].get("pages") for q in r["questions"]):
+            r["note"] = "No grouping vectors yet: the teacher clicks 'Find similar answers' on the Grade tab first."
         return r
 
 
