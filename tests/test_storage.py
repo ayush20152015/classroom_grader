@@ -158,3 +158,22 @@ def test_supabase_size_and_delete():
     s.delete(["a/b.jpg", "a/c.jpg"])
     method, path, body = seen[-1]
     assert (method, path) == ("DELETE", "/storage/v1/object/b") and b'"prefixes"' in body and b"a/c.jpg" in body
+
+
+def test_file_names_supabase_rejects_are_made_safe():
+    from app.storage import safe_key
+
+    name = "submissions/871/Cg4I/1QCY_29 July 2026: Solve using Laplace Transform (Jul 30, 2026 at 11:44 PM).pdf"
+    k = safe_key(name)
+    assert k.startswith("submissions/871/Cg4I/1QCY_29_July_2026") and k.endswith("PM.pdf")
+    assert all(c.isalnum() or c in "/._-" for c in k)
+    assert safe_key("a/TapScanner 30-07-2026-22꞉38.pdf") == "a/TapScanner_30-07-2026-2238.pdf"
+    seen = []
+
+    def handler(req):
+        seen.append(req.url.path)
+        return httpx.Response(200, json={})
+
+    s = SupabaseStore("https://x.supabase.co", "k", "b", transport=httpx.MockTransport(handler))
+    assert s.put(name, b"x") == k and seen[-1] == f"/storage/v1/object/b/{k}"
+    assert store().put(name, b"y") == k and store().get(k) == b"y"

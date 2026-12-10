@@ -8,6 +8,8 @@ Files are addressed by a key such as "submissions/<cw>/<sub>/pages/01_p1.jpg".
 
 import logging
 import mimetypes
+import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -20,6 +22,18 @@ class FileMissing(FileNotFoundError):
     pass
 
 
+def safe_key(key: str) -> str:
+    """A storage key Supabase accepts: each part of the path reduced to letters, digits,
+    '.', '-' and '_'. Students' file names often hold characters it rejects (':' or the
+    narrow no-break space phone scanners put before "PM")."""
+    parts = []
+    for part in key.split("/"):
+        part = unicodedata.normalize("NFKD", part).encode("ascii", "ignore").decode()
+        part = re.sub(r"_+(?=\.)", "", re.sub(r"[^A-Za-z0-9._-]+", "_", part)).strip("_") or "file"
+        parts.append(part)
+    return "/".join(parts)
+
+
 class LocalStore:
     def __init__(self, root: Path):
         self.root = root
@@ -30,6 +44,7 @@ class LocalStore:
         return p if p.is_absolute() or p.exists() else self.root / key
 
     def put(self, key: str, data: bytes, content_type: str | None = None) -> str:
+        key = safe_key(key)
         p = self.root / key
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
@@ -79,6 +94,7 @@ class SupabaseStore:
         return f"{self.base}/object/{self.bucket}/{key.lstrip('/')}"
 
     def put(self, key: str, data: bytes, content_type: str | None = None) -> str:
+        key = safe_key(key)
         ctype = content_type or mimetypes.guess_type(key)[0] or "application/octet-stream"
         for attempt in range(3):
             try:

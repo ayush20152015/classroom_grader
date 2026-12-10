@@ -77,7 +77,7 @@ def sync_one(db: Session, job: Job):
                 key = f"submissions/{p['coursework_id']}/{s['id']}/{path.name}"
                 data = path.read_bytes()
                 keys.append(store().put(key, data))
-                remember_size(db, key, len(data))
+                remember_size(db, keys[-1], len(data))
     row = db.get(Submission, s["id"]) or Submission(id=s["id"])
     row.course_id, row.coursework_id = p["course_id"], p["coursework_id"]
     row.student_id, row.student_name = s["userId"], p["name"]
