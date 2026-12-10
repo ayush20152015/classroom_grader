@@ -68,6 +68,7 @@ async function assignments(courseId) { return (cache.assignments[courseId] ??= a
 
 /* ---------- auth ---------- */
 function showLogin() {
+  document.body.classList.add("signed-out");
   $("#account").innerHTML = ""; crumbs([]);
   $("#view").innerHTML = `
     <div class="card login">
@@ -108,7 +109,9 @@ const claudeApp = () => gradingMode === "claude_app";
 async function loadAccount() {
   const me = await api("/auth/me");
   gradingMode = me.grading_mode || "gemini";
-  $("#account").innerHTML = `<a class="btn small ghost" href="#/storage" id="storage-link">Storage</a>${claudeApp() ? '<a class="btn small" href="#/connect">Connect Claude</a>' : ""}${avatar(me.email)}<span class="email">${esc(me.email)}</span><button class="btn small ghost" id="logout">Sign out</button>`;
+  document.body.classList.remove("signed-out");
+  $("#connect-link").hidden = !claudeApp();
+  $("#account").innerHTML = `${avatar(me.email)}<div class="me"><span class="email" title="${esc(me.email)}">${esc(me.email)}</span><button class="linkish" id="logout">Sign out</button></div>`;
   $("#logout").onclick = async () => { await api("/auth/logout", { method: "POST" }); cache.courses = null; cache.assignments = {}; showLogin(); };
 }
 
@@ -820,9 +823,16 @@ async function route() {
     else if (parts[0] === "c") await pageAssignments(parts[1]);
     else await pageCourses();
     if (parts[0] !== "storage") storageBanner(lastStorage);
+    const nav = ["storage", "connect"].includes(parts[0]) ? parts[0] : "classes";
+    document.querySelectorAll("#side-nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === nav));
   } catch (e) {
     if (e.status !== 401) $("#view").innerHTML = `<div class="notice bad">${esc(e.message)}</div><p><a href="#/">Back to classes</a></p>`;
   }
 }
 window.addEventListener("hashchange", route);
+$("#theme").onclick = () => {
+  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("theme", next);
+};
 route();
