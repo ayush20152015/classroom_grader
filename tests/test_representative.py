@@ -398,8 +398,13 @@ def test_mcp_save_verified_reuse_guardrails(mode, monkeypatch):
             assert db.query(UsageEvent).filter_by(submission_id="z3", kind="read_submission", estimated=True).count() == 1
 
         mode("off")
-        with pytest.raises(ToolError, match="turned off"):
-            mcp_server.grading_plan("g7")
+        from app.config import get_settings as _gs
+        old, _gs().predicted_grading = _gs().predicted_grading, "off"
+        try:
+            with pytest.raises(ToolError, match="turned off"):
+                mcp_server.grading_plan("g7")
+        finally:
+            _gs().predicted_grading = old
     finally:
         mcp_server._user_id.reset(token)
 

@@ -426,16 +426,17 @@ function gradeCell(r) {
   const pct = r.max ? Math.max(0, Math.min(100, (r.score / r.max) * 100)) : 0;
   const flag = r.approved ? '<span class="pill ok">Approved</span>' : '<span class="pill warn">Review</span>';
   return `<div class="score"><span class="val">${fmt(r.score)}<small> / ${fmt(r.max)}</small></span>
-    <span class="bar ${pct < 40 ? "low" : ""} hide-sm"><i style="width:${pct}%"></i></span>${flag}</div>`;
+    <span class="bar ${pct < 40 ? "low" : ""} hide-sm"><i style="width:${pct}%"></i></span>${flag}${r.grading_mode === "predicted" ? ' <span class="pill info">Predicted</span>' : ""}</div>`;
 }
 
 function detailHtml(r) {
   if (r.score == null) return '<p class="muted">Not graded yet.</p>';
   return `<div class="detail">
     ${r.feedback ? `<div class="notice ok">Feedback for the student: ${esc(r.feedback)}</div>` : ""}
+    ${r.grading_mode === "predicted" ? `<div class="notice ${r.needs_review ? "warn" : "info"}">Predicted, not read by Claude: from the most similar answers Claude graded (${esc((r.prediction?.from || []).map((f) => f.student).join(", "))}), rounded up in the student's favour by up to ${fmt(r.prediction?.margin)} marks. Change the score if you disagree.</div>` : ""}
     ${r.grading_mode === "verified_reuse" ? `<div class="notice info">Same marks as a similar answer (${esc(nameOf(r.representative_submission_id))}), after checking every criterion. Change the score if you disagree.</div>` : ""}
     ${r.shadow ? `<div class="small muted">Trial run: reusing the similar answer's marks would ${r.shadow.would_reuse ? `have given ${fmt(r.shadow.proposed_score)}` : "not have been allowed"} (${esc(r.shadow.why)}).</div>` : ""}
-    ${r.parts?.length ? `<div class="small muted" style="margin-bottom:.4rem">${r.parts.map((p) => `Q${esc(p.label)}: ${fmt(p.score)}${p.grading_mode === "verified_reuse" ? ` (same as ${esc(nameOf(p.representative_submission_id))})` : ""}${p.pages?.pages?.length ? ` · pages ${p.pages.pages.join(", ")}` : p.pages?.why ? ` · ${esc(p.pages.why)}` : ""}`).join(" · ")}</div>` : ""}
+    ${r.parts?.length ? `<div class="small muted" style="margin-bottom:.4rem">${r.parts.map((p) => `Q${esc(p.label)}: ${fmt(p.score)}${p.grading_mode === "verified_reuse" ? ` (same as ${esc(nameOf(p.representative_submission_id))})` : p.grading_mode === "predicted" ? " (predicted)" : ""}${p.pages?.pages?.length ? ` · pages ${p.pages.pages.join(", ")}` : p.pages?.why ? ` · ${esc(p.pages.why)}` : ""}`).join(" · ")}</div>` : ""}
     ${r.review_reasons?.length ? `<div class="notice warn">Why it needs review:<ul>${r.review_reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
     ${r.breakdown.map((c) => `<div class="crit">
       <div class="mk">${fmt(c.awarded)}</div>
@@ -487,7 +488,6 @@ async function tabGrade({ courseId, workId, work, show }) {
     </div>
     ${claudeApp() ? claudePanel(work, ungraded.length, key) : ""}
     <div id="similar"></div>
-    <div id="predict"></div>
     <div class="card">${rows.length ? `<div class="table-wrap">
       <table><thead><tr><th>Student</th><th class="hide-sm">Status</th><th class="hide-sm">Files</th><th>Grade</th><th></th></tr></thead><tbody id="rows">
       ${rows.map((r, i) => `<tr class="clickable" data-i="${i}"><td>${who(r.student)}</td><td class="hide-sm">${STATUS[r.status] ?? esc(r.status)}</td>
@@ -584,7 +584,6 @@ async function tabGrade({ courseId, workId, work, show }) {
   }
 
   similarPanel(workId, key, show).catch(() => {});
-  predictPanel(workId, key).catch(() => {});
 
   // Pick up a job that was still running when the page was left.
   const pending = JSON.parse(sessionStorage.getItem(`job:${workId}`) || "null");
@@ -592,63 +591,6 @@ async function tabGrade({ courseId, workId, work, show }) {
 }
 
 /* ---------- similar answers (REPRESENTATIVE_GRADING=shadow|on) ---------- */
-/* Test predicted grades: replay on an assignment Claude already graded one by one. */
-async function predictPanel(workId, key) {
-  const box = $("#predict");
-  if (!box || !key) return;
-  const st = await api(`/prediction/${workId}`);
-  if (!st.graded && st.graded !== null) { box.innerHTML = ""; return; }
-  const read = st.transcribed + st.files_removed >= st.submissions;
-  box.innerHTML = `<div class="card">
-    <h2>Test predicted grades</h2>
-    <p class="muted">Checks, on this already-graded assignment, how well grades could be predicted if Claude graded only some students:
-      the rest get the average grade of the graded students whose answers say the most similar things (and have the same final answer).
-      Nothing is changed.</p>
-    <div class="btn-row" style="margin-bottom:.6rem">
-      <label class="small" style="display:flex;align-items:center;gap:.4rem;white-space:nowrap">Claude grades <select id="pbudget" style="width:auto;margin:0">${[10, 15, 25, 35].map((b) => `<option ${b === 25 ? "selected" : ""}>${b}</option>`).join("")}</select>% of the class</label>
-      <button class="btn" id="prun">Run the test</button>
-      ${read ? "" : `<button class="btn ghost small" id="pprep" title="Reads each sheet once with a cheap AI model, so answers can also be compared by what they say">Also compare by text</button>`}
-      <span class="small muted" id="pstat">${st.transcribed ? `${st.transcribed} of ${st.submissions} sheets read as text` : ""}</span>
-    </div><div id="presult"></div></div>`;
-  if ($("#pprep")) $("#pprep").onclick = (ev) => busy(ev.target, "Reading…", async () => {
-    await api(`/prediction/${workId}/prepare`, { method: "POST" });
-    for (let i = 0; i < 400; i++) {
-      const now = await api(`/prediction/${workId}`);
-      $("#pstat").textContent = `${now.transcribed} of ${now.submissions} sheets read as text`;
-      if (now.transcribed + now.files_removed >= now.submissions || !now.job_id) break;
-      await new Promise((res) => setTimeout(res, 4000));
-    }
-    await predictPanel(workId, key);
-  }).catch((e) => toast(e.message, true));
-  if ($("#prun")) $("#prun").onclick = (ev) => busy(ev.target, "Testing…", async () => {
-    const b = $("#pbudget").value;
-    $("#presult").innerHTML = replayHtml(await api(`/prediction/${workId}/replay?budget=${b}`), b);
-  }).catch((e) => toast(e.message, true));
-}
-
-function replayHtml(r, b) {
-  const line = (name, m) => !m ? "" : `<tr><td>${name}</td><td>${m.claude_graded}</td><td>${fmt(m.mean_error)}</td><td>${fmt(m.worst_error)}</td>
-    <td>${m.within_1} of ${m.predicted}</td><td>${m.flagged}</td><td>${m.flagged ? `${fmt(m.mean_error_not_flagged)} / ${fmt(m.worst_error_not_flagged)}` : "–"}</td></tr>`;
-  return r.questions.map((q) => `
-    ${r.questions.length > 1 ? `<h3>Question ${esc(q.question)}</h3>` : ""}
-    <div class="table-wrap"><table><thead><tr><th>Method</th><th>Graded by Claude</th><th>Average error</th><th>Worst error</th><th>Within 1 mark</th><th>Sent to you</th><th class="hide-sm">Error of the rest (avg / worst)</th></tr></thead><tbody>
-      ${line("Representative × similarity (old idea)", q.methods.formula)}
-      ${line(`By page images, ${b}%`, q.methods.pages?.[b])}
-      ${line(`<b>By what the answers say, ${b}%</b>`, q.methods.text?.[b])}
-    </tbody></table></div>
-    ${(() => { const m = (q.methods.text || q.methods.pages || {})[b]; const u = m?.rounded_up; return u ? `<div class="notice ${u.below_real_grade_on_unseen ? "warn" : "ok"}">
-      Rounded up (${q.methods.text ? "by text" : "by pages"}): every predicted grade gets +${fmt(u.margin)} marks, never above ${fmt(q.max_marks)}.
-      Students then get on average ${fmt(u.avg_extra_marks)} marks more than their real grade (at most ${fmt(u.most_extra_marks)}).
-      ${u.below_real_grade_on_unseen ? `Measured on other students, ${u.below_real_grade_on_unseen} of ${u.of} would still get less than their real grade, by at most ${fmt(u.most_below_on_unseen)} marks.` : "Checked on students the margin wasn't measured on: none got less than their real grade."}</div>` : ""; })()}
-    ${q.methods.text ? `<p class="small muted">By what the answers say, other budgets: ${Object.entries(q.methods.text).map(([k, m]) => `${k}% → average error ${fmt(m.mean_error)}, worst ${fmt(m.worst_error)}`).join(" · ")}. Out of ${fmt(q.max_marks)} marks.</p>` : ""}`).join("")
-    + (r.students ? `<details><summary>Every student (${r.students.length}), biggest errors first</summary><div class="table-wrap"><table>
-      <thead><tr><th>Student</th><th>Real grade</th><th>Predicted</th><th>Rounded up</th><th class="hide-sm">Most like</th></tr></thead><tbody>
-      ${r.students.map((s) => `<tr><td>${esc(s.student)}${s.reasons.length ? `<div class="small muted">would go to you: ${esc(s.reasons.join("; "))}</div>` : ""}</td>
-        <td>${fmt(s.actual)}</td><td>${s.graded_by_claude ? '<span class="pill info">graded by Claude</span>' : fmt(s.predicted)}</td>
-        <td>${s.graded_by_claude ? "" : `${fmt(s.given)} <span class="small muted">(${s.given_minus_real >= 0 ? "+" : ""}${fmt(s.given_minus_real)})</span>`}</td><td class="hide-sm small">${esc((s.like || []).join(", "))}</td></tr>`).join("")}
-      </tbody></table></div></details>` : "");
-}
-
 async function similarPanel(workId, key, show) {
   const g = await api(`/grouping/${workId}`);
   const box = $("#similar");

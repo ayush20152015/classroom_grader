@@ -80,8 +80,13 @@ class Settings(BaseSettings):
     storage_warn_pct: int = 80
     storage_idle_days: int = 30  # assignments untouched this long are suggested for removal
 
-    # predicted grades (app/grading/prediction.py): a grade is the similarity-weighted average
-    # of the prediction_k most similar students Claude graded
+    # predicted grades (app/grading/prediction.py), Claude-app grading: Claude grades
+    # prediction_budget_pct of the class; everyone else gets the similarity-weighted average
+    # of the prediction_k most similar students Claude graded, rounded up by the error
+    # measured on the graded ones (never above full marks). off = Claude grades everyone.
+    # Not used while REPRESENTATIVE_GRADING=on.
+    predicted_grading: str = "on"
+    prediction_budget_pct: float = 35
     prediction_k: int = 3
     prediction_seed_share: float = 0.6  # of the budget spent on covering different answers first
 

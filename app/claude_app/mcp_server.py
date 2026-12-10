@@ -123,12 +123,30 @@ differs, is missing, is a different method, or you are unsure, grade that studen
 full with save_grade. Similar wording is not enough. Outliers are always graded in full.
 """
 
+PREDICT_WORKFLOW = """Grading part of the class (this server predicts the rest; this replaces step 4 above):
+ALWAYS start with grading_plan(coursework_id) (with question_id for each question on assignments with
+several questions) instead of grading everyone. It tells you what to do:
+- status "preparing": the server is comparing the answers. Tell the teacher, wait a
+  minute, call grading_plan again.
+- status "grade": grade exactly the students in grade_next in full (read_submission,
+  save_grade, as usual), then call grading_plan again. It picks the next ones.
+- status "done": Claude has graded {pct:g}% of the class; everyone else was given a
+  predicted grade from the most similar graded answers, rounded up in the student's
+  favour (never above full marks). Tell the teacher how many you graded, how many were
+  predicted, and list needs_teacher (predicted grades the teacher must check).
+Don't grade students grading_plan didn't hand you, unless the teacher asks. The chat-size
+advice still applies: start a new chat every {batch} students and say "continue grading".
+"""
+
+
 def _instructions() -> str:
     st = get_settings()
     out = "Classroom Grader connector.\n\n" + GRADING_RULES + "\n" + WORKFLOW.format(batch=st.claude_app_batch_size)
     out += "\n" + MULTI_WORKFLOW.format(batch=st.claude_app_batch_size)
     if st.representative_grading == "on":
         out += "\n" + PLAN_WORKFLOW
+    elif st.predicted_grading == "on":
+        out += "\n" + PREDICT_WORKFLOW.format(pct=st.prediction_budget_pct, batch=st.claude_app_batch_size)
     return out
 
 
@@ -201,7 +219,8 @@ def _grade_row(g: Grade | None, s: Submission) -> dict:
     if g is None:
         return row | {"graded": False}
     return row | {"graded": True, "score": g.score, "max_marks": g.max_marks, "approved": g.approved,
-                  "needs_review": g.needs_review, "review_reasons": g.review_reasons, "graded_by": g.model or ""}
+                  "needs_review": g.needs_review, "review_reasons": g.review_reasons, "graded_by": g.model or "",
+                  **({"predicted": True} if g.grading_mode == "predicted" else {})}
 
 
 # ---------- classes and answer keys ----------
@@ -330,44 +349,6 @@ def fetch_submissions(course_id: str, coursework_id: str) -> dict:
         return out
 
 
-@mcp.tool(annotations=WRITE)
-def test_predicted_grading(coursework_id: str, budget_percent: Annotated[float, Field(ge=5, le=80)] = 25,
-                           also_by_text: bool = False) -> dict:
-    """Test predicted grades on an assignment already graded student by student: pretend
-    only budget_percent of the class was graded by Claude and predict the rest from the
-    most similar graded students, then compare with the real grades. Uses the vectors the
-    "similar answers" grouping already made; changes no grade. Also shows the
-    "representative grade x similarity" formula, and each prediction rounded up by the
-    largest error seen (capped at full marks) so no student is under-marked.
-    also_by_text=True also compares the answers by their text: each sheet is read once by
-    a cheap model on the server first (call again until it says it's ready)."""
-    from app.grading import prediction
-    from app.grading.prediction_router import prepare
-
-    with _Ctx() as c:
-        st = prediction.status(c.db, coursework_id)
-        if also_by_text and st["transcribed"] + st["files_removed"] < st["submissions"]:
-            job = prepare(c.db, coursework_id, c.user.id)
-            p = workqueue.progress(c.db, c.db.get(Job, job["job_id"])) if job.get("job_id") else {}
-            return {"ready": False, "transcribed": st["transcribed"], "of": st["submissions"], "progress": p,
-                    "next": "The answer sheets are being read as text on the server. Tell the teacher, then call "
-                            "test_predicted_grading again in a few minutes (or run it now with also_by_text=false)."}
-        r = prediction.replay(c.db, coursework_id, budget_percent)
-        students = r.pop("students", [])
-        r["worst_predictions"] = [x for x in students if not x["graded_by_claude"]][:10]
-        r["how_to_read"] = (
-            "methods.formula = representative grade x similarity; methods.pages = the new method on the grouping's "
-            "vectors; methods.text = the new method on the answers' text (null until the sheets are read). Per budget "
-            "%: claude_graded, mean_error and worst_error in marks over the predicted students, within_1/within_2, "
-            "flagged = doubtful ones that would go to the teacher. rounded_up: margin added to every prediction "
-            "(capped at full marks), avg/most extra marks students would get above their real grade, and "
-            "below_real_grade_on_unseen / most_below_on_unseen = students still under their real grade, and by how "
-            "much, when the margin is measured on other students. Report these plainly to the teacher; don't round away large errors.")
-        if not any(q["methods"].get("pages") for q in r["questions"]):
-            r["note"] = "No grouping vectors yet: the teacher clicks 'Find similar answers' on the Grade tab first."
-        return r
-
-
 @mcp.tool(annotations=READ)
 def check_progress(job_id: int, wait_seconds: Annotated[int, Field(ge=0, le=25)] = 10) -> dict:
     """Progress of a fetch job. Waits up to wait_seconds for it to finish."""
@@ -401,8 +382,11 @@ def list_submissions(coursework_id: str) -> dict:
                 done.setdefault(qg.submission_id, []).append(qg.question_id)
             for r in rows:
                 r["questions_graded"] = sorted(done.get(r["submission_id"], []))
+        from app.grading import prediction
         return {
             "count": len(rows),
+            **({"how_to_grade": "Call grading_plan: you grade part of the class, the rest get predicted grades."}
+               if prediction.enabled() else {}),
             "to_grade": [r["student"] for r in rows if not r["graded"] and r["status"] != "no_response"],
             "not_turned_in": [r["student"] for r in rows if r["status"] == "no_response"],
             "submissions": rows,
@@ -627,8 +611,18 @@ def grading_plan(
     coursework_id: str,
     question_id: Annotated[str | None, Field(description="Several questions: the groups for this question")] = None,
 ) -> dict:
-    """Groups of similar answers for this assignment (made in the web app with 'Find similar
-    answers'). Grade each group's representative in full, then check each member against it."""
+    """What to grade. With predicted grading: which students to grade next, until part of
+    the class is graded; then everyone else gets a predicted grade. Otherwise: groups of
+    similar answers (grade each representative in full, then check each member)."""
+    from app.grading import prediction
+
+    if prediction.enabled():
+        with _Ctx() as c:
+            try:
+                return prediction.plan(c.db, _key(c, coursework_id), coursework_id, question_id, c.user.id,
+                                       get_settings().claude_app_batch_size)
+            except ValueError as e:
+                raise ToolError(str(e)) from e
     with _Ctx() as c:
         run = _plan_run(c, coursework_id, question_id)
         if run is None:

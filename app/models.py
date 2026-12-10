@@ -53,8 +53,6 @@ class Submission(Base):
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # the teacher removed the stored files to free space (app/storage_admin.py); fetch again to grade
     files_removed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    # the answer sheet as text (app/grading/prediction.py): {"hash","model","pages","final",...}
-    transcript: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class Grade(Base):
@@ -85,6 +83,8 @@ class Grade(Base):
     teacher_changed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # several questions: how each question's marks were made [{"question_id","grading_mode",...}]
     parts: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # predicted grades (app/grading/prediction.py): {"from": [...], "margin", "doubtful": [...]}
+    prediction: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class ConnectorKey(Base):
@@ -221,6 +221,7 @@ class QuestionGrade(Base):
     model: Mapped[str | None] = mapped_column(String, nullable=True)
     feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
     usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    prediction: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

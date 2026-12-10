@@ -13,9 +13,9 @@ from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from app.config import get_settings
-from app.grading.prompts import GRADING_PROMPT, REFERENCE_TAG_PROMPT, SEGMENT_PROMPT, TRANSCRIBE_PROMPT, VERIFY_PROMPT
+from app.grading.prompts import GRADING_PROMPT, REFERENCE_TAG_PROMPT, SEGMENT_PROMPT, VERIFY_PROMPT
 from app.grading.usage import Usage, from_claude, from_gemini
-from app.schemas import ReferenceTags, ScoreResult, SegmentResult, Transcript, VerifyResult
+from app.schemas import ReferenceTags, ScoreResult, SegmentResult, VerifyResult
 from app.submissions.files import bytes_block, content_block, read_file
 
 # A "part" is {"text": str} or {"file": path}.
@@ -97,9 +97,6 @@ class ClaudeProvider:
 
     def tag_reference(self, shared, student) -> ReferenceTags:
         return self._parse(REFERENCE_TAG_PROMPT, ReferenceTags, shared, student, get_settings().verify_claude_model, "low")
-
-    def transcribe(self, shared, student) -> Transcript:
-        return self._parse(TRANSCRIBE_PROMPT, Transcript, shared, student, get_settings().verify_claude_model, "low")
 
 
 class RateLimited(GradingError):
@@ -259,10 +256,6 @@ class GeminiProvider:
     def tag_reference(self, shared, student, sleep=time.sleep) -> ReferenceTags:
         model = get_settings().verify_gemini_model.strip()
         return self._run(shared, student, sleep, REFERENCE_TAG_PROMPT, ReferenceTags, [model] if model else self.models())
-
-    def transcribe(self, shared, student, sleep=time.sleep) -> Transcript:
-        # every model in turn: a class's worth of transcripts outruns one model's free quota
-        return self._run(shared, student, sleep, TRANSCRIBE_PROMPT, Transcript, self.models())
 
     def _run(self, shared, student, sleep, system, schema, candidates):
         parts = self.parts(shared, student)

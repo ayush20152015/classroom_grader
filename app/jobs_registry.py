@@ -86,7 +86,8 @@ def sync_one(db: Session, job: Job):
     row.synced_at, row.files_removed = datetime.now(timezone.utc), None
     db.add(row)
     db.commit()
-    if get_settings().representative_grading in ("shadow", "on") and row.status != "no_response":
+    from app.grading.prediction import enabled as predicting
+    if (get_settings().representative_grading in ("shadow", "on") or predicting()) and row.status != "no_response":
         # embeddings for finding similar answers; never used to decide a grade
         db.add(Job(kind="embed", ref=p["coursework_id"], label=p["name"], user_id=job.user_id,
                    payload={"submission_id": row.id}))
@@ -162,32 +163,6 @@ def grade_cluster(db: Session, job: Job):
         defer_kind(db, "grade_cluster", until, reason)
         raise Defer(e.retry_after, reason) from e
     except GradingError as e:
-        raise RuntimeError(str(e)) from e
-
-
-@handler("transcribe")
-def transcribe(db: Session, job: Job):
-    """Turn a submission into text and embed it per question (predicted grades)."""
-    from app.grading import prediction
-    from app.grading.embeddings import EmbeddingError, EmbeddingRateLimited, get_embedder
-
-    sub = db.get(Submission, job.payload["submission_id"])
-    if sub is None or sub.files_removed:
-        return
-    key = latest_key(db, sub.coursework_id)
-    if key is None:
-        return
-    try:
-        prediction.transcribe_submission(db, key, sub)
-        prediction.embed_transcript(db, key, sub, get_embedder())
-    except RateLimited as e:
-        until = datetime.now(timezone.utc) + timedelta(seconds=e.retry_after)
-        reason = "Waiting for the AI's daily free quota to reset" if e.daily else "Waiting for the AI's per-minute limit"
-        defer_kind(db, "transcribe", until, reason)
-        raise Defer(e.retry_after, reason) from e
-    except EmbeddingRateLimited as e:
-        raise Defer(e.retry_after, "Waiting for the embedding API's rate limit") from e
-    except (GradingError, EmbeddingError) as e:
         raise RuntimeError(str(e)) from e
 
 

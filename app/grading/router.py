@@ -45,6 +45,7 @@ def _serialize(g: Grade, sub: Submission) -> dict:
         "shadow": g.shadow,
         "teacher_changed": bool(g.teacher_changed),
         "parts": g.parts,
+        "prediction": g.prediction,
     }
 
 
