@@ -307,34 +307,23 @@ On the Answer key tab, tick "This assignment has several questions", list them (
 | `RAG_TOP_K` | `3` | reference pages kept per rubric criterion (`0` = every page) |
 | `RAG_QUERY` | `criterion` | rank pages by the criterion, or by the student's `answer` |
 
-### Testing predicted grades (`app/grading/prediction.py`)
+### Predicted grades (`PREDICTED_GRADING`, on by default; `app/grading/prediction.py`)
 
-The idea: Claude grades only some students, and the rest get a grade from the students most like them. Before anything uses it, it is tested on an assignment Claude already graded one by one (Grade tab, **Test predicted grades**, or ask Claude to `test_predicted_grading`). Nothing is changed.
+In the Claude app, Claude grades part of the class (`PREDICTION_BUDGET_PCT`, 35%) and everyone else gets a predicted grade. Claude starts with `grading_plan`, which says whom to grade next:
 
-1. Students are compared with the vectors the "similar answers" grouping already made, so the test runs straight away. Optionally (**Also compare by text**), each sheet is read once as text by a cheap model call (Gemini in Claude-app mode) and each question's final answer is picked out, so answers are also compared by what they say, not how the page looks.
-2. Similarities are rescaled within the class (raw ones bunch up between 0.93 and 0.98).
-3. Claude "grades" a budget of students: first ones covering different kinds of answer, then whichever prediction is most doubtful.
-4. Everyone else gets, per criterion, the similarity-weighted average of the `PREDICTION_K` (3) most similar graded students with the same final answer, so a grade can go up as well as down.
-5. Doubtful predictions (graded neighbours disagree, none close, different final answer) are counted as going to the teacher.
-6. Benefit of the doubt: every prediction is rounded up by the largest under-prediction measured, never above full marks. The test also checks that margin on students it wasn't measured on and reports how many would still be under their real grade, and by how much.
+1. The server embeds every answer (the same Gemini embeddings as the similar-answers grouping; per question when there are several). Students whose work couldn't be embedded are always graded by Claude.
+2. Claude first grades students covering different kinds of answer, then whichever predictions are most doubtful, a few at a time, until 35% are graded.
+3. Everyone else gets, per criterion, the similarity-weighted average of the 3 most similar students Claude graded (similarities rescaled within the class).
+4. In the student's favour: each predicted grade is rounded up by the largest under-prediction measured on the graded students (each predicted from the others), and up to the half mark, never above a criterion's full marks.
+5. Predictions whose closest graded answers disagree, or with no close answer, wait for the teacher. The rest are approved like a clean grade. Predicted grades are labelled on the Grade tab; a grade the teacher changes is kept and counts as graded.
 
-The test reports, for 10/15/25/35% budgets, the average and worst error in marks against the real grades, for three methods: representative × similarity, the new method on page images, and the new method on the text.
-
-
-
-The free plans are small: Neon's database is 0.5 GB and Supabase Storage is 1 GB. Students' page images are the biggest thing stored, then embeddings. **Storage** (top right) shows how full both are and every assignment of your classes with its size, how much is graded and when it was last used. Assignments that are fully graded and either sent to Classroom or unused for `STORAGE_IDLE_DAYS` are marked as the ones to clear first.
-
-- **Remove students' files** deletes the copied pages and what was computed from them (embeddings, similar-answer groups, page splits). Grades, feedback and the answer key stay. Grading such a submission again is refused until its work is fetched from Classroom again.
-- **Delete everything** removes all this app stored for the assignment (files, grades, answer key, history). Grades already sent to Classroom stay there.
-
-A banner warns on every page from `STORAGE_WARN_PCT` (80%), and Claude mentions it when fetching. Nothing is removed while the assignment is being fetched, graded or published. File sizes are recorded as files are written; older files are measured once, the first time the page is opened.
+`PREDICTED_GRADING=off` makes Claude grade everyone. It is not used while `REPRESENTATIVE_GRADING=on`.
 
 | Setting | Default | |
 |---|---|---|
-| `DB_LIMIT_MB` | `500` | your database plan's size |
-| `FILES_LIMIT_MB` | `1024` | your file storage plan's size |
-| `STORAGE_WARN_PCT` | `80` | when the warning shows |
-| `STORAGE_IDLE_DAYS` | `30` | unused this long → suggested for removal |
+| `PREDICTED_GRADING` | `on` | `off` = Claude grades every student |
+| `PREDICTION_BUDGET_PCT` | `35` | share of the class Claude grades |
+| `PREDICTION_K` | `3` | graded students each prediction is averaged from |
 
 ### Non-functional requirements
 
