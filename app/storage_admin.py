@@ -204,7 +204,7 @@ def storage_page(db: Session = Depends(get_db), creds=Depends(google_credentials
 
 
 def busy(db: Session, cw: str) -> bool:
-    if db.query(Job.id).filter(Job.ref.in_([cw, f"grade:{cw}"]), Job.status.in_(("queued", "running"))).first():
+    if db.query(Job.id).filter(Job.ref.in_([cw, f"grade:{cw}", f"predict:{cw}"]), Job.status.in_(("queued", "running"))).first():
         return True
     key_ids = [str(k.id) for k in db.query(AnswerKey.id).filter_by(coursework_id=cw)]
     if key_ids and db.query(Job.id).filter(Job.kind == "index_key", Job.ref.in_(key_ids),
@@ -231,7 +231,7 @@ def remove_assignment(db: Session, cw: str, scope: str) -> dict:
         for sub in db.query(Submission).filter_by(coursework_id=cw):
             if sub.file_paths:
                 sub.files_removed = True
-            sub.file_paths, sub.segments, sub.content_hash = [], None, None
+            sub.file_paths, sub.segments, sub.content_hash, sub.transcript = [], None, None, None
     else:
         key_ids = [k.id for k in db.query(AnswerKey.id).filter_by(coursework_id=cw)]
         if sub_ids:
@@ -244,7 +244,7 @@ def remove_assignment(db: Session, cw: str, scope: str) -> dict:
         db.query(Submission).filter_by(coursework_id=cw).delete(synchronize_session=False)
         db.query(AnswerKey).filter_by(coursework_id=cw).delete(synchronize_session=False)
         db.query(PublishJob).filter_by(coursework_id=cw).delete(synchronize_session=False)
-        groups = [j.id for j in db.query(Job.id).filter(Job.ref.in_([cw, f"grade:{cw}"]))]
+        groups = [j.id for j in db.query(Job.id).filter(Job.ref.in_([cw, f"grade:{cw}", f"predict:{cw}"]))]
         if groups:
             db.query(Job).filter(or_(Job.id.in_(groups), Job.group_id.in_(groups))).delete(synchronize_session=False)
         db.query(UsageEvent).filter_by(coursework_id=cw).delete(synchronize_session=False)

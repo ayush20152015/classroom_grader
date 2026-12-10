@@ -93,3 +93,21 @@ class ReferencePage(BaseModel):
 
 class ReferenceTags(BaseModel):
     pages: list[ReferencePage]
+
+
+class TranscribedPage(BaseModel):
+    page: int
+    text: str  # what is written on the page, equations as plain text; "" if blank
+    question_ids: list[str] = []  # the questions answered on it
+
+
+class FinalAnswer(BaseModel):
+    question_id: str
+    answer: str  # the student's final result for that question, as written; "" if none
+
+
+class Transcript(BaseModel):
+    """A student's answer sheet as text (for comparing answers by content, not looks)."""
+
+    pages: list[TranscribedPage]
+    final_answers: list[FinalAnswer]

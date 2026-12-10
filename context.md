@@ -116,6 +116,14 @@ Owner's goal: teachers who can't run commands sign in to the Render app, and **C
     data, members at similarity 0.97 scored 14–20, so scaling by similarity would be wrong;
     the PDF forbids it too. Proposed criterion-level re-grading instead; waiting for the owner.
 
+11. Owner wants Claude to grade only some students and predict the rest from similarity.
+    Agreed version (branch `claude/predicted-grades`): transcribe sheets to text (Gemini),
+    text embeddings per question, rescaled similarity, diverse seeds + most-doubtful-next,
+    similarity-weighted average of the 3 nearest graded with the same final answer.
+    Built as a REPLAY only (`/prediction/{cw}/replay`, MCP `test_predicted_grading`, Grade
+    tab panel); it changes no grades. Next: run it on the owner's ~150-student graded
+    assignment, and only build live use if the errors are small.
+
 ## Testing
 
 `pip install -e ".[dev]"` then `pytest -q`. Tests use SQLite and fake Classroom clients;

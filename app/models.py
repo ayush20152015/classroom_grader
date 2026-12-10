@@ -53,6 +53,8 @@ class Submission(Base):
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # the teacher removed the stored files to free space (app/storage_admin.py); fetch again to grade
     files_removed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # the answer sheet as text (app/grading/prediction.py): {"hash","model","pages","final",...}
+    transcript: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class Grade(Base):

@@ -330,6 +330,39 @@ def fetch_submissions(course_id: str, coursework_id: str) -> dict:
         return out
 
 
+@mcp.tool(annotations=WRITE)
+def test_predicted_grading(coursework_id: str, budget_percent: Annotated[float, Field(ge=5, le=80)] = 25) -> dict:
+    """Test predicted grades on an assignment already graded student by student: pretend
+    only budget_percent of the class was graded and predict the rest from the most similar
+    graded students (by what their answers say), then compare with the real grades. Also
+    shows the "representative grade x similarity" formula for comparison. Changes no grade.
+    The first call starts turning every answer sheet into text (a cheap model call per
+    student, on the server): call again until it says it's ready."""
+    from app.grading import prediction
+    from app.grading.prediction_router import prepare
+
+    with _Ctx() as c:
+        st = prediction.status(c.db, coursework_id)
+        if st["transcribed"] + st["files_removed"] < st["submissions"]:
+            job = prepare(c.db, coursework_id, c.user.id)
+            p = workqueue.progress(c.db, c.db.get(Job, job["job_id"])) if job.get("job_id") else {}
+            return {"ready": False, "transcribed": st["transcribed"], "of": st["submissions"], "progress": p,
+                    "next": "The answer sheets are being turned into text on the server. Tell the teacher, then "
+                            "call test_predicted_grading again in a few minutes (check_progress(job_id) shows it)."
+                            + (f" {st['files_removed']} students' files were removed and are left out." if st["files_removed"] else "")}
+        r = prediction.replay(c.db, coursework_id, budget_percent)
+        students = r.pop("students", [])
+        predicted = [x for x in students if not x["graded_by_claude"]]
+        r["worst_predictions"] = predicted[:10]
+        r["how_to_read"] = ("methods.formula = representative grade x similarity (the old proposal); "
+                            "methods.pages = the new method comparing page images; methods.text = the new method "
+                            "comparing what the answers say. Per budget %: claude_graded students, mean_error and "
+                            "worst_error in marks over the predicted students, within_1/within_2 marks, flagged = "
+                            "doubtful predictions that would go to the teacher, and the errors of the rest. "
+                            "Report these numbers to the teacher plainly; don't round away large errors.")
+        return r
+
+
 @mcp.tool(annotations=READ)
 def check_progress(job_id: int, wait_seconds: Annotated[int, Field(ge=0, le=25)] = 10) -> dict:
     """Progress of a fetch job. Waits up to wait_seconds for it to finish."""

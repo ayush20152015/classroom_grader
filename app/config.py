@@ -80,6 +80,11 @@ class Settings(BaseSettings):
     storage_warn_pct: int = 80
     storage_idle_days: int = 30  # assignments untouched this long are suggested for removal
 
+    # predicted grades (app/grading/prediction.py): a grade is the similarity-weighted average
+    # of the prediction_k most similar students Claude graded
+    prediction_k: int = 3
+    prediction_seed_share: float = 0.6  # of the budget spent on covering different answers first
+
     classroom_profile_dir: Path = Path("./classroom_profile")
     publish_output_dir: Path = Path("./publish_output")
 

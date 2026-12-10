@@ -165,6 +165,32 @@ def grade_cluster(db: Session, job: Job):
         raise RuntimeError(str(e)) from e
 
 
+@handler("transcribe")
+def transcribe(db: Session, job: Job):
+    """Turn a submission into text and embed it per question (predicted grades)."""
+    from app.grading import prediction
+    from app.grading.embeddings import EmbeddingError, EmbeddingRateLimited, get_embedder
+
+    sub = db.get(Submission, job.payload["submission_id"])
+    if sub is None or sub.files_removed:
+        return
+    key = latest_key(db, sub.coursework_id)
+    if key is None:
+        return
+    try:
+        prediction.transcribe_submission(db, key, sub)
+        prediction.embed_transcript(db, key, sub, get_embedder())
+    except RateLimited as e:
+        until = datetime.now(timezone.utc) + timedelta(seconds=e.retry_after)
+        reason = "Waiting for the AI's daily free quota to reset" if e.daily else "Waiting for the AI's per-minute limit"
+        defer_kind(db, "transcribe", until, reason)
+        raise Defer(e.retry_after, reason) from e
+    except EmbeddingRateLimited as e:
+        raise Defer(e.retry_after, "Waiting for the embedding API's rate limit") from e
+    except (GradingError, EmbeddingError) as e:
+        raise RuntimeError(str(e)) from e
+
+
 @handler("index_key")
 def index_key(db: Session, job: Job):
     """Split an answer key's reference files into pages tagged by question."""

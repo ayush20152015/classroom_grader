@@ -307,7 +307,19 @@ On the Answer key tab, tick "This assignment has several questions", list them (
 | `RAG_TOP_K` | `3` | reference pages kept per rubric criterion (`0` = every page) |
 | `RAG_QUERY` | `criterion` | rank pages by the criterion, or by the student's `answer` |
 
-### Storage page (keeping under the free limits)
+### Testing predicted grades (`app/grading/prediction.py`)
+
+The idea: Claude grades only some students, and the rest get a grade from the students most like them. Before anything uses it, it is tested on an assignment Claude already graded one by one (Grade tab, **Test predicted grades**, or ask Claude to `test_predicted_grading`). Nothing is changed.
+
+1. Each answer sheet is turned into text by a cheap model call (Gemini in Claude-app mode), and each question's final answer is picked out. Answers are compared by what they say, not how the page looks.
+2. Similarities are rescaled within the class (raw ones bunch up between 0.93 and 0.98).
+3. Claude "grades" a budget of students: first ones covering different kinds of answer, then whichever prediction is most doubtful.
+4. Everyone else gets, per criterion, the similarity-weighted average of the `PREDICTION_K` (3) most similar graded students with the same final answer, so a grade can go up as well as down.
+5. Doubtful predictions (graded neighbours disagree, none close, different final answer) are counted as going to the teacher.
+
+The test reports, for 10/15/25/35% budgets, the average and worst error in marks against the real grades, for three methods: representative × similarity, the new method on page images, and the new method on the text.
+
+
 
 The free plans are small: Neon's database is 0.5 GB and Supabase Storage is 1 GB. Students' page images are the biggest thing stored, then embeddings. **Storage** (top right) shows how full both are and every assignment of your classes with its size, how much is graded and when it was last used. Assignments that are fully graded and either sent to Classroom or unused for `STORAGE_IDLE_DAYS` are marked as the ones to clear first.
 
