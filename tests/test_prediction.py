@@ -164,3 +164,13 @@ def test_replay_on_a_class_graded_one_by_one():
         _claude_grades(db, key, sid, marks)
     r = prediction.replay(db, CW)["questions"][0]
     assert r["claude_graded"] == 21 and r["predicted"] == N - 21 and r["mean_error"] < 1.5
+
+
+def test_already_graded_past_the_budget_predicts_straight_away():
+    db = SessionLocal()
+    key, real = _class(db)
+    # half the class was graded one by one before predicted grading (not the plan's picks)
+    for sid in list(real)[::2]:
+        _claude_grades(db, key, sid, real[sid])
+    r = prediction.plan(db, key, CW, None, 1, 10)
+    assert r["status"] == "done" and r["graded_by_claude"] == N // 2 and r["predicted"] == N - N // 2

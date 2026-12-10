@@ -260,9 +260,10 @@ def plan(db: Session, key, cw: str, qid: str | None, user_id: int, batch: int) -
         return head | {"status": "grade", "grade_next": who(ungraded[:batch]), "why": "the class is too small to predict"}
     p = Predictor(ids, [vecs[s] for s in ids], _rubric_for(key, qid))
     idx = {s: i for i, s in enumerate(ids)}
-    # 3. students covering different kinds of answer
+    # 3. students covering different kinds of answer (only while the budget isn't spent:
+    #    students graded before, e.g. before predicted grading, count towards it)
     seeds = [ids[i] for i in p.seeds(max(1, round(budget * st.prediction_seed_share))) if ids[i] not in truth]
-    if seeds:
+    if seeds and len(truth) < budget:
         return head | {"status": "grade", "grade_next": who(seeds[:batch]),
                        "why": "students with different kinds of answer"}
     graded = {idx[s]: m for s, m in truth.items() if s in idx}
