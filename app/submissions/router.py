@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from app.access import course_access, course_coursework_access
 from app.auth.router import current_user, google_credentials
 from app.db import get_db
 from app.models import Submission, User
@@ -33,7 +34,7 @@ def remember_titles(db: Session, course_id: str, works: list[dict]) -> None:
         db.rollback()
 
 
-@router.get("/courses/{course_id}/assignments")
+@router.get("/courses/{course_id}/assignments", dependencies=[Depends(course_access)])
 def list_assignments(course_id: str, creds=Depends(google_credentials), db: Session = Depends(get_db)):
     works = ClassroomClient(creds).coursework(course_id)
     remember_titles(db, course_id, works)
@@ -49,7 +50,8 @@ def list_assignments(course_id: str, creds=Depends(google_credentials), db: Sess
     ]
 
 
-@router.post("/courses/{course_id}/assignments/{coursework_id}/sync", status_code=202)
+@router.post("/courses/{course_id}/assignments/{coursework_id}/sync", status_code=202,
+             dependencies=[Depends(course_coursework_access)])
 def sync_submissions(
     course_id: str, coursework_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)
 ):
@@ -61,7 +63,8 @@ def sync_submissions(
     return {"job_id": job.id}
 
 
-@router.get("/courses/{course_id}/assignments/{coursework_id}/submissions")
+@router.get("/courses/{course_id}/assignments/{coursework_id}/submissions",
+            dependencies=[Depends(course_coursework_access)])
 def get_submissions(
     course_id: str, coursework_id: str, db: Session = Depends(get_db), _user=Depends(current_user)
 ):

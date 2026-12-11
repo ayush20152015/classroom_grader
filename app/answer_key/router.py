@@ -8,6 +8,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
 from app.answer_key.validator import validate
+from app.access import course_coursework_access
 from app.auth.router import current_user
 from app.db import get_db
 from app.models import AnswerKey
@@ -21,7 +22,8 @@ _rubric_adapter = TypeAdapter(list[RubricItem])
 _questions_adapter = TypeAdapter(list[Question])
 
 
-@router.post("/courses/{course_id}/assignments/{coursework_id}/answer-key", status_code=201)
+@router.post("/courses/{course_id}/assignments/{coursework_id}/answer-key", status_code=201,
+             dependencies=[Depends(course_coursework_access)])
 async def upload_answer_key(
     course_id: str,
     coursework_id: str,
@@ -113,7 +115,8 @@ def latest_key(db: Session, coursework_id: str) -> AnswerKey | None:
     )
 
 
-@router.get("/courses/{course_id}/assignments/{coursework_id}/answer-key")
+@router.get("/courses/{course_id}/assignments/{coursework_id}/answer-key",
+            dependencies=[Depends(course_coursework_access)])
 def get_answer_key(course_id: str, coursework_id: str, db: Session = Depends(get_db), _user=Depends(current_user)):
     key = latest_key(db, coursework_id)
     if key is None:

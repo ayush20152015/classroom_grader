@@ -360,6 +360,35 @@ free tier has rate limits; a "rate limit" error means wait a minute and retry.
 
 Each push to `main` redeploys automatically.
 
+## Going public (letting any teacher sign in)
+
+Every request is checked against the classes Google Classroom lists for the
+signed-in teacher (`app/access.py`), so teachers can't open each other's classes.
+The app also serves `/privacy` and `/terms`. To open sign-in to everyone:
+
+1. **Render:** set `CONTACT_EMAIL` (shown on the privacy and terms pages).
+2. **Read `/privacy` and `/terms`** and make sure every promise in them is one you
+   keep (for example, deleting an account within 30 days of an email request).
+3. **AI provider:** the Gemini free tier lets Google use what you send to improve
+   its products. Student work is sent to Gemini for embeddings (and grading in
+   `gemini` mode), so switch to a paid Gemini key before
+   other schools' data goes through it.
+4. **Google Cloud Console → OAuth consent screen:** fill in app name, support
+   email, logo, homepage (`https://<your-domain>/`), privacy policy
+   (`/privacy`) and terms (`/terms`), and add the domain under authorized domains.
+   Google needs a domain you can verify in Search Console; you can't verify
+   `onrender.com`, so add a custom domain on Render first.
+5. **Submit for verification**, with a short demo video showing sign-in, each
+   permission in use and the consent screen. The Classroom scopes are *sensitive*
+   (a review of a few weeks). `drive.readonly` is *restricted*: it also needs a
+   yearly CASA security assessment. Dropping it avoids that, but Drive
+   attachments then can't be downloaded.
+6. **After approval:** set the publishing status to *In production* and clear
+   `ALLOWED_EMAILS` on Render. Until then, add teachers as test users (up to
+   100) and to `ALLOWED_EMAILS`.
+7. **Limits:** all teachers share one Gemini/Claude key and the free storage
+   (1 GB files, 500 MB database). Watch the Storage page and upgrade as needed.
+
 ## Run locally
 
 ```bash

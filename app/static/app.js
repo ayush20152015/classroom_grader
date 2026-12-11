@@ -98,7 +98,7 @@ function showLogin() {
           <li>Unclear answers are flagged for you, never guessed</li>
           <li>Grades go back to Classroom as drafts, or as a CSV</li>
         </ul>
-        <p class="small muted" style="margin:0">Only accounts on this app's allow-list can sign in.</p>
+        <p class="small muted" style="margin:0">By continuing you agree to the <a href="/terms">terms of use</a>. The <a href="/privacy">privacy policy</a> explains what the app reads from Google and why.</p>
       </section>
     </div>`;
 }

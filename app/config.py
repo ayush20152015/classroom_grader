@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     session_secret: str = "change-me"
     # comma-separated Google accounts allowed to sign in; empty = anyone (local dev only)
     allowed_emails: str = ""
+    # shown on the privacy policy and terms pages as the address for questions and
+    # deletion requests; Google's app verification needs one
+    contact_email: str = ""
     secure_cookies: bool = False  # True in production (HTTPS only)
     token_encryption_key: str = ""
 

@@ -32,7 +32,9 @@ services:
         sync: false
       - key: WORKER_THREADS        # background workers inside the web server
         value: "2"
-      - key: ALLOWED_EMAILS        # your Google account(s), comma-separated
+      - key: ALLOWED_EMAILS        # your Google account(s), comma-separated; empty = anyone
+        sync: false
+      - key: CONTACT_EMAIL         # shown on /privacy and /terms
         sync: false
       - key: SESSION_SECRET
         generateValue: true

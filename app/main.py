@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
@@ -76,3 +76,30 @@ INDEX_HTML = _versioned_index()
 @app.get("/", include_in_schema=False)
 def index():
     return HTMLResponse(INDEX_HTML, headers={"Cache-Control": "no-cache"})
+
+
+# public pages Google's app verification looks for: privacy policy and terms
+LEGAL = Path(__file__).parent / "legal"
+EFFECTIVE = "11 December 2026"
+
+
+def _legal_page(name: str, request: Request) -> HTMLResponse:
+    from html import escape
+    email = get_settings().contact_email.strip()
+    contact = (f'<a href="mailto:{escape(email)}">{escape(email)}</a>' if email
+               else "the person who runs this copy of the app")
+    html = ((LEGAL / f"{name}.html").read_text()
+            .replace("{{CONTACT}}", contact)
+            .replace("{{SITE}}", escape(request.url.netloc))
+            .replace("{{EFFECTIVE}}", EFFECTIVE))
+    return HTMLResponse(html)
+
+
+@app.get("/privacy", include_in_schema=False)
+def privacy(request: Request):
+    return _legal_page("privacy", request)
+
+
+@app.get("/terms", include_in_schema=False)
+def terms(request: Request):
+    return _legal_page("terms", request)

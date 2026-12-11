@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import workqueue
+from app.access import coursework_access, require_coursework, submission_access
 from app.answer_key.router import latest_key
 from app.auth.router import current_user
 from app.config import get_settings
@@ -98,8 +99,9 @@ def _key_or_404(db, coursework_id):
 
 
 @router.post("")
-def grade_submission(req: GradeRequest, db: Session = Depends(get_db)):
+def grade_submission(req: GradeRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     _claude_app_mode()
+    require_coursework(db, user, req.coursework_id)
     key = _key_or_404(db, req.coursework_id)
     sub = db.get(Submission, req.submission_id)
     if sub is None or sub.coursework_id != req.coursework_id:
@@ -120,6 +122,7 @@ class BatchRequest(BaseModel):
 def grade_all(req: BatchRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Queue grading jobs (one per submission); poll GET /jobs/{job_id}."""
     _claude_app_mode()
+    require_coursework(db, user, req.coursework_id)
     key = _key_or_404(db, req.coursework_id)
     from app.grading.references import ensure_index
     ensure_index(db, key, user.id)  # keys saved before indexing existed; grade jobs wait for it
@@ -171,7 +174,7 @@ def grade_all(req: BatchRequest, db: Session = Depends(get_db), user: User = Dep
     return {"job_id": parent.id}
 
 
-@router.get("/assignment/{coursework_id}")
+@router.get("/assignment/{coursework_id}", dependencies=[Depends(coursework_access)])
 def assignment_grades(coursework_id: str, db: Session = Depends(get_db)):
     """Every synced submission for an assignment, with its grade if it has one."""
     subs = db.query(Submission).filter_by(coursework_id=coursework_id).order_by(Submission.student_name).all()
@@ -185,13 +188,13 @@ def assignment_grades(coursework_id: str, db: Session = Depends(get_db)):
     return out
 
 
-@router.get("/usage/{coursework_id}")
+@router.get("/usage/{coursework_id}", dependencies=[Depends(coursework_access)])
 def assignment_usage(coursework_id: str, db: Session = Depends(get_db)):
     """Tokens spent per step for this assignment, and how its grades were made."""
     return usage_summary(db, coursework_id)
 
 
-@router.get("/review/{coursework_id}")
+@router.get("/review/{coursework_id}", dependencies=[Depends(coursework_access)])
 def review_queue(coursework_id: str, db: Session = Depends(get_db)):
     rows = (
         db.query(Grade, Submission)
@@ -206,7 +209,7 @@ class ApproveRequest(BaseModel):
     score: float | None = None  # teacher override
 
 
-@router.post("/{submission_id}/approve")
+@router.post("/{submission_id}/approve", dependencies=[Depends(submission_access)])
 def approve(submission_id: str, req: ApproveRequest, db: Session = Depends(get_db)):
     g = db.query(Grade).filter_by(submission_id=submission_id).one_or_none()
     if g is None:

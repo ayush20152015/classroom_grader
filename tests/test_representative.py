@@ -21,7 +21,7 @@ from app.db import SessionLocal, init_db  # noqa: E402
 from app.grading import clustering, embeddings, representative  # noqa: E402
 from app.grading.usage import Usage, summary  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import (AnswerKey, ClusterRun, Grade, Job, Submission, SubmissionEmbedding,  # noqa: E402
+from app.models import (AnswerKey, AssignmentInfo, ClusterRun, Grade, Job, Submission, SubmissionEmbedding,  # noqa: E402
                         UsageEvent, User)
 from app.schemas import CriterionResult, CriterionVerdict, ScoreResult, VerifyResult  # noqa: E402
 from app.storage import store  # noqa: E402
@@ -308,6 +308,10 @@ def _uid():
 def test_flag_off_changes_nothing(mode):
     mode("off")
     c = _client(_uid())
+    with SessionLocal() as db:  # an assignment the app knows (unknown ones answer 404)
+        if db.get(AssignmentInfo, "g5") is None:
+            db.add(AssignmentInfo(coursework_id="g5", course_id="c5", title="g5"))
+            db.commit()
     try:
         assert c.post("/grouping/g5/embed").status_code == 409
         assert c.get("/grouping/g5").json()["run"] is None

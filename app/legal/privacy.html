@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy · Classroom Grader</title>
+  <script>document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark";</script>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="legal">
+  <header class="legal-top">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span class="name">Classroom Grader</span></a>
+    <nav><a href="/privacy" aria-current="page">Privacy</a><a href="/terms">Terms</a></nav>
+  </header>
+  <main class="legal-doc">
+    <div class="eyebrow">Legal</div>
+    <h1>Privacy policy</h1>
+    <p class="muted">Effective {{EFFECTIVE}}</p>
+
+    <p>Classroom Grader helps teachers grade Google Classroom assignments against their own rubric. This page explains what data the app reads, why, where it is kept, who it is shared with, and how to remove it. It covers the copy of the app at <b>{{SITE}}</b>.</p>
+
+    <h2>Who uses it</h2>
+    <p>The app is for teachers. A teacher signs in with their Google account and can only see the classes they teach in Google Classroom. Students do not sign in; their work is read through their teacher's Classroom access.</p>
+
+    <h2>What we read from Google, and why</h2>
+    <table>
+      <tr><th>Google permission</th><th>What the app does with it</th></tr>
+      <tr><td>Your email address</td><td>Identifies your account and keeps your data separate from other teachers'.</td></tr>
+      <tr><td>Classroom courses (read only)</td><td>Lists the classes you teach, and checks on every request that you teach the class you are opening.</td></tr>
+      <tr><td>Classroom coursework and student submissions</td><td>Lists your assignments, reads what students turned in, and, only when you press Publish, saves grades in Classroom as <b>drafts</b>. The app never returns work to students.</td></tr>
+      <tr><td>Classroom rosters (read only)</td><td>Shows each student's name next to their work and grade.</td></tr>
+      <tr><td>Google Drive (read only)</td><td>Downloads the files students attached to their submissions (PDFs, images, Google Docs) so they can be graded. The app never changes or deletes Drive files.</td></tr>
+    </table>
+
+    <h2>What we store</h2>
+    <ul>
+      <li><b>Your account:</b> email address and your Google sign-in token, stored encrypted.</li>
+      <li><b>Your answer keys:</b> questions, rubrics, reference answers and reference files you upload.</li>
+      <li><b>Students' work:</b> names, Classroom ids, typed answers and copies of attached files, for the assignments you fetch.</li>
+      <li><b>Grades:</b> marks per rubric criterion, the evidence for each mark, feedback for the student, and whether you approved or changed the grade.</li>
+      <li><b>Usage records:</b> how much of the AI service each assignment used, so you can see the cost.</li>
+    </ul>
+
+    <h2>How the data is used</h2>
+    <p>Only to provide the grading features you use: showing your classes, grading against your rubric, grouping similar answers, and sending draft grades back to Classroom. We do not sell data, show ads, build profiles, or use it for anything unrelated to grading your assignments.</p>
+    <p>Classroom Grader's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. Data received from Google Workspace APIs is not used to develop, improve or train generalized artificial intelligence or machine learning models.</p>
+
+    <h2>Who it is shared with</h2>
+    <p>Data is shared only with the services that run the app, and only so they can do so:</p>
+    <ul>
+      <li><b>Hosting and storage:</b> Render (runs the app), Neon (database) and Supabase (file storage).</li>
+      <li><b>AI grading:</b> to grade, student work and your answer key are sent to the AI service this copy of the app is set up to use: Google's Gemini API, Anthropic's Claude API, or, if you connect your own Claude app, Anthropic under your own Claude account. Page images may also be sent to Google's Gemini API to find similar answers.</li>
+      <li><b>Google Classroom:</b> draft grades, when you publish them.</li>
+    </ul>
+    <p>We disclose data to others only if the law requires it.</p>
+
+    <h2>How long it is kept, and deleting it</h2>
+    <ul>
+      <li>Data stays until you remove it. On the app's <b>Storage</b> page you can remove the copied student files of an assignment, or everything stored for it (submissions, answer key and grades). Grades already sent to Classroom stay in Classroom.</li>
+      <li>To delete your whole account and everything stored for it, email {{CONTACT}}. We delete it within 30 days.</li>
+      <li>You can withdraw the app's access to your Google account at any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. The app then can no longer read anything from Google.</li>
+    </ul>
+
+    <h2>Security</h2>
+    <p>Connections use HTTPS. Google sign-in tokens are encrypted before they are stored. Every request checks that the signed-in teacher teaches the class it asks about, so teachers cannot see each other's classes.</p>
+
+    <h2>Children's data</h2>
+    <p>Student work is processed on behalf of the school and teacher who use the app, only to grade it. Schools are responsible for any consent their rules require before teachers use tools like this one.</p>
+
+    <h2>Changes</h2>
+    <p>If this policy changes, the new version is posted here with a new effective date.</p>
+
+    <h2>Contact</h2>
+    <p>Questions or requests: {{CONTACT}}.</p>
+  </main>
+</body>
+</html>

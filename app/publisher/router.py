@@ -5,6 +5,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.access import require_coursework
 from app.auth.router import current_user
 from app.db import get_db
 from app.models import PublishJob, User
@@ -23,6 +24,7 @@ class PublishRequest(BaseModel):
 
 @router.post("", status_code=202)
 def publish(req: PublishRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_coursework(db, user, req.coursework_id, req.course_id)
     if req.mode == "live":
         last_dry = (
             db.query(PublishJob)

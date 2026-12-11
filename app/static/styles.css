@@ -448,6 +448,28 @@ tr.open .chev { transform: rotate(90deg); color: var(--accent); }
 .meter.warn > span { background: var(--warn); }
 .meter.full > span { background: var(--bad); }
 
+/* ---------- privacy / terms links and pages ---------- */
+.side-legal { display: flex; gap: .45rem; padding: .1rem .45rem; font-size: .72rem; color: var(--muted); }
+.side-legal a { color: var(--muted); }
+.side-legal a:hover { color: var(--ink); }
+body.legal { background: var(--bg); }
+.legal-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem; height: 52px;
+  padding: 0 clamp(1rem, 3vw, 2rem); border-bottom: 1px solid var(--line); background: var(--panel);
+}
+.legal-top nav { display: flex; gap: 1.1rem; font-size: .85rem; }
+.legal-top nav a { color: var(--muted); }
+.legal-top nav a[aria-current="page"], .legal-top nav a:hover { color: var(--ink); text-decoration: none; }
+.legal-doc { max-width: 760px; margin: 0 auto; padding: 2.5rem clamp(1rem, 4vw, 2rem) 4rem; font-size: .95rem; line-height: 1.65; color: var(--ink-2); }
+.legal-doc h1 { font-size: 1.9rem; }
+.legal-doc h2 { font-size: 1.08rem; margin: 2rem 0 .6rem; }
+.legal-doc b { color: var(--ink); }
+.legal-doc ul { padding-left: 1.2rem; }
+.legal-doc li + li { margin-top: .35rem; }
+.legal-doc table { margin: .6rem 0 1rem; border: 1px solid var(--line); }
+.legal-doc td, .legal-doc th { text-align: left; vertical-align: top; }
+.legal-doc td:first-child { color: var(--ink); white-space: nowrap; }
+
 /* ---------- small screens ---------- */
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; background: none; }
@@ -459,6 +481,8 @@ tr.open .chev { transform: rotate(90deg); color: var(--accent); }
   .side-nav .label { display: none; }
   .account { margin: 0 0 0 auto; padding: 0; border: 0; }
   .account .me .email { display: none; }
+  .side-legal { display: none; }
+  .legal-doc td:first-child { white-space: normal; }
   .login { grid-template-columns: 1fr; }
   .login .hero { min-height: 260px; border-right: 0; border-bottom: 1px solid var(--line); }
   .login .sheet { display: none; }

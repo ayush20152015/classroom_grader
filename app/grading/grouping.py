@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.access import coursework_access
 from app import workqueue
 from app.answer_key.router import latest_key
 from app.auth.router import current_user
@@ -20,7 +21,7 @@ from app.grading.usage import summary as usage_summary
 from app.grading.questions import label, questions_of
 from app.models import ClusterRun, Grade, Job, QuestionGrade, Submission, SubmissionEmbedding, User
 
-router = APIRouter(prefix="/grouping", tags=["grouping"], dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/grouping", tags=["grouping"], dependencies=[Depends(current_user), Depends(coursework_access)])
 
 
 def _enabled():
