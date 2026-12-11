@@ -389,6 +389,14 @@ The app also serves `/privacy` and `/terms`. To open sign-in to everyone:
 7. **Limits:** all teachers share one Gemini/Claude key and the free storage
    (1 GB files, 500 MB database). Watch the Storage page and upgrade as needed.
 
+## To do
+
+- **Automatic grade entry with Playwright needs more work.** For assignments
+  created in Classroom itself, the helper on the teacher's computer enters grades
+  in the browser (see "The publisher helper" above). It still needs work and
+  testing before teachers can rely on it; until then, use the CSV export or enter
+  those grades by hand.
+
 ## Run locally
 
 ```bash
